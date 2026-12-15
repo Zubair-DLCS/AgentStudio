@@ -54,7 +54,7 @@ def autonomous(manuscript,objective,limit=10):
                     continue
                 yield event("fulltext","Extracted full-text candidate passages",document=doc)
                 for p in doc["passages"]:
-                    evidence.append({"name":doc["name"],"sha256":doc["sha256"],"page":1,"locator":p["locator"],"doi":doc["doi"],"passage":p["passage"]})
+                    evidence.append({"name":doc["name"],"sha256":doc["sha256"],"page":1,"locator":p["locator"],"doi":doc["doi"],"authors":paper.get("authors",[]),"year":paper.get("year"),"passage":p["passage"]})
             except Exception:
                 yield event("warning","Full-text retrieval or parsing failed",doi=paper["doi"])
     if not evidence:
