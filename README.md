@@ -1,5 +1,11 @@
 # AgentStudio
 
+![CI](https://github.com/Zubair-DLCS/AgentStudio/actions/workflows/ci.yml/badge.svg)
+
+**Design, connect and execute AI agent workflows visually.**
+
+![Architecture](docs/architecture.svg)
+
 Visual editor for designing and executing multi-agent workflows. Early-stage local prototype.
 
 ## Quick start
@@ -51,4 +57,4 @@ npm run dev
 
 ## Limitations
 
-Local single-user prototype, not hardened for public deployment. Execution is sequential in topological order, with streamed per-agent status and output, but no external agent tools. Demo responses are simulated. Demo-mode CI run #11 passed backend, frontend and container checks, including streaming API tests. Live model calls and browser interactions remain unverified. Subsequent commits require fresh CI.
+Local single-user prototype, not hardened for public deployment. Execution is sequential in topological order, with streamed per-agent status and output, but no external agent tools. Demo responses are simulated. Demo-mode CI run #14 passed backend, frontend and container checks, including streaming API tests. Live model calls and browser interactions remain unverified. Subsequent commits require fresh CI.
