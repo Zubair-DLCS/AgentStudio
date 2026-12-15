@@ -24,6 +24,13 @@ Open http://localhost:8000. Demo mode is deterministic and needs no API key.
 
 Set AGENTSTUDIO_PROVIDER=openai and OPENAI_API_KEY in your local environment or an untracked .env file before starting Compose. OPENAI_MODEL is optional. Calls may incur charges. Never commit credentials.
 
+### Other providers
+
+- Groq: set AGENTSTUDIO_PROVIDER=groq, GROQ_API_KEY and GROQ_MODEL.
+- Ollama: set AGENTSTUDIO_PROVIDER=ollama and OLLAMA_MODEL. Start Ollama separately and configure OLLAMA_URL if needed. The Compose default points to the host; ensure Ollama is reachable from the container without exposing it publicly.
+
+These integrations have not been verified against live models.
+
 ## Development
 
 Python 3.12 and Node.js 22 recommended.
@@ -44,4 +51,4 @@ npm run dev
 
 ## Limitations
 
-Local single-user prototype, not hardened for public deployment. Execution is sequential in topological order, with no external agent tools or live streaming yet. Demo responses are simulated. Real provider calls and container builds require verification.
+Local single-user prototype, not hardened for public deployment. Execution is sequential in topological order, with no external agent tools or live streaming yet. Demo responses are simulated. The initial demo-mode CI passed backend, frontend and container checks. Subsequent changes require fresh CI; live model calls and browser interactions remain unverified.
