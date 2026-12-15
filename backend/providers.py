@@ -25,11 +25,17 @@ def generate(label, incoming, instructions=""):
     payload = {"model": model,
                "messages": [{"role": "system", "content": instructions or f"You are the {label} agent."},
                             {"role": "user", "content": incoming}]}
+    if provider == "ollama":
+        payload["max_tokens"] = 768
+        payload["temperature"] = 0
+    timeout = int(os.getenv("AGENTSTUDIO_MODEL_TIMEOUT", "180" if provider == "ollama" else "60"))
     request = Request(url,
                       data=json.dumps(payload).encode(),
                       headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})})
     try:
-        with urlopen(request, timeout=60) as response:
+        with urlopen(request, timeout=timeout) as response:
             return json.load(response)["choices"][0]["message"]["content"]
+    except TimeoutError as exc:
+        raise ValueError("Model response timed out; increase AGENTSTUDIO_MODEL_TIMEOUT or use a faster model") from exc
     except (URLError, KeyError, IndexError, ValueError) as exc:
         raise ValueError("Model request failed; check server configuration") from exc
