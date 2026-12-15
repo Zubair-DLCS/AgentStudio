@@ -76,6 +76,25 @@ def research_discover(request: ResearchRequest):
         (json.dumps(event) + "\n" for event in discover(request.manuscript, request.objective, request.limit)),
         media_type="application/x-ndjson", headers={"Cache-Control": "no-cache"})
 
+from fastapi import Request
+from starlette.concurrency import run_in_threadpool
+from backend.evidence import extract_pdf
+from pypdf.errors import PdfReadError
+
+@app.post("/research/evidence")
+async def research_evidence(request: Request, objective: str):
+    if not objective.strip() or len(objective) > 1000:
+        raise HTTPException(400, "Provide a research objective of at most 1000 characters")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > 15_000_000:
+            raise HTTPException(413, "PDF exceeds 15 MB")
+        data.extend(chunk)
+    try:
+        return await run_in_threadpool(extract_pdf, bytes(data), objective)
+    except (ValueError, PdfReadError) as exc:
+        raise HTTPException(400, "Invalid or unsupported PDF") from exc
+
 # Production frontend; API routes above remain available.
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
