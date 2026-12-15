@@ -132,7 +132,23 @@ class ReviewExport(BaseModel):
     sources: dict[str, EvidenceInput] = Field(max_length=40)
 
 @app.post("/research/export")
-def export_review(review: ReviewExport):
+def export_review(review: ReviewExport, style: str = "evidence"):
+    if style not in ("evidence","ieee","author-year"):
+        raise HTTPException(400,"Unsupported citation style")
+    refs={}
+    keys={}
+    for key, source in review.sources.items():
+        identity=source.doi.lower().strip() if source.doi else source.sha256
+        refs.setdefault(identity,source)
+        keys[key]=identity
+    numbers={identity:i+1 for i,identity in enumerate(refs)}
+    def citation(ids):
+        unique=list(dict.fromkeys(keys[i] for i in ids))
+        if style=="ieee":
+            return " ["+", ".join(str(numbers[i]) for i in unique)+"]"
+        if style=="author-year":
+            return " ("+"; ".join((refs[i].authors[0] if refs[i].authors else refs[i].name)+" "+str(refs[i].year or "n.d.") for i in unique)+")"
+        return " ["+", ".join(ids)+"]"
     doc = Document()
     doc.add_heading("Literature Review — Draft", 0)
     doc.add_paragraph("Model-generated draft; human verification required. Evidence IDs are not verified bibliographic citations.")
@@ -145,13 +161,12 @@ def export_review(review: ReviewExport):
             previous=theme
         if not claim.citations or any(i not in review.sources for i in claim.citations):
             raise HTTPException(400, "Invalid evidence citation")
-        doc.add_paragraph(claim.claim + " [" + ", ".join(claim.citations) + "]")
+        doc.add_paragraph(claim.claim + citation(claim.citations))
     doc.add_heading("Source references", level=1)
-    seen = set()
-    for source in review.sources.values():
-        if source.doi and source.doi not in seen:
-            seen.add(source.doi)
-            doc.add_paragraph(f"{', '.join(source.authors) or 'Author unknown'} ({source.year or 'n.d.'}). {source.name}. https://doi.org/{source.doi}")
+    for identity, source in refs.items():
+        prefix=f"[{numbers[identity]}] " if style=="ieee" else ""
+        link=f" https://doi.org/{source.doi}" if source.doi else " [Source identity unverified]"
+        doc.add_paragraph(prefix+f"{', '.join(source.authors) or 'Author unknown'} ({source.year or 'n.d.'}). {source.name}."+link)
     doc.add_heading("Evidence appendix", level=1)
     for key, source in review.sources.items():
         doc.add_heading(f"{key}: {source.name}, {source.locator or chr(112)+chr(46)+str(source.page)}", level=2)
