@@ -162,6 +162,36 @@ from backend.autonomous import autonomous
 def research_autonomous(request: ResearchRequest):
     return StreamingResponse((json.dumps(e)+"\n" for e in autonomous(request.manuscript,request.objective,request.limit)),media_type="application/x-ndjson",headers={"Cache-Control":"no-cache"})
 
+@app.post("/research/manuscript")
+async def read_manuscript(request: Request, format: str):
+    data=bytearray()
+    async for chunk in request.stream():
+        if len(data)+len(chunk)>15_000_000:
+            raise HTTPException(413,"Manuscript exceeds 15 MB")
+        data.extend(chunk)
+    def extract():
+        if format=="pdf":
+            from pypdf import PdfReader
+            reader=PdfReader(BytesIO(data))
+            if reader.is_encrypted or len(reader.pages)>200:
+                raise ValueError("Unsupported PDF")
+            return "\n".join(p.extract_text() or "" for p in reader.pages)
+        if format=="docx":
+            from zipfile import ZipFile
+            with ZipFile(BytesIO(data)) as archive:
+                if sum(i.file_size for i in archive.infolist())>50_000_000:
+                    raise ValueError("Expanded document too large")
+            doc=Document(BytesIO(data))
+            return "\n".join(p.text for p in doc.paragraphs)
+        raise ValueError("Unsupported format")
+    try:
+        text=await run_in_threadpool(extract)
+        if not text.strip() or len(text)>200000:
+            raise ValueError("Empty or oversized manuscript text")
+        return {"text":text}
+    except Exception as exc:
+        raise HTTPException(400,"Invalid, empty or unsupported manuscript") from exc
+
 # Production frontend; API routes above remain available.
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
