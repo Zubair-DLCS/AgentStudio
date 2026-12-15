@@ -19,8 +19,8 @@ jobs:
     timeout-minutes: 60
     env:
       AGENTSTUDIO_PROVIDER: ollama
-      AGENTSTUDIO_MODEL_TIMEOUT: '240'
-      OLLAMA_MODEL: llama3.2:3b
+      AGENTSTUDIO_MODEL_TIMEOUT: '480'
+      OLLAMA_MODEL: qwen2.5:7b
       OLLAMA_URL: http://localhost:11434
     steps:
       - uses: actions/checkout@v4
