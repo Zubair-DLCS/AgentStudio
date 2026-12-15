@@ -38,3 +38,25 @@ jobs:
           curl -fsS -H 'Content-Type: application/json' -d '{"nodes":[{"id":"a","label":"Planner"}],"edges":[],"prompt":"hello"}' http://localhost:8000/api/execute | grep 'Demo: Planner'
       - if: always()
         run: docker compose logs
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: docker compose up --build -d
+      - run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/api/health; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:8000/api/health
+      - run: npm install --no-save @playwright/test
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: npx playwright test tests/browser.spec.js
+        working-directory: frontend
+      - if: always()
+        run: docker compose logs
