@@ -141,6 +141,12 @@ def export_review(review: ReviewExport, style: str = "evidence"):
         identity=source.doi.lower().strip() if source.doi else source.sha256
         refs.setdefault(identity,source)
         keys[key]=identity
+    order=['Background','Methods','Findings','Limitations','Research gaps']
+    ordered_claims=sorted(review.claims,key=lambda c:order.index(c.theme) if c.theme in order else len(order))
+    if any(not c.citations or any(i not in keys for i in c.citations) for c in ordered_claims):
+        raise HTTPException(400,"Invalid evidence citation")
+    cited=list(dict.fromkeys(keys[i] for c in ordered_claims for i in c.citations))
+    refs={i:refs[i] for i in cited}
     numbers={identity:i+1 for i,identity in enumerate(refs)}
     def citation(ids):
         unique=list(dict.fromkeys(keys[i] for i in ids))
@@ -154,7 +160,7 @@ def export_review(review: ReviewExport, style: str = "evidence"):
     doc.add_paragraph("Model-generated draft; human verification required. Evidence IDs are not verified bibliographic citations.")
     order=['Background','Methods','Findings','Limitations','Research gaps']
     previous=None
-    for claim in sorted(review.claims,key=lambda c:order.index(c.theme) if c.theme in order else len(order)):
+    for claim in ordered_claims:
         theme=claim.theme if claim.theme in order else 'Other findings'
         if theme!=previous:
             doc.add_heading(theme,level=1)
