@@ -101,6 +101,8 @@ class EvidenceInput(BaseModel):
     name: str = Field(max_length=300)
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     page: int = Field(ge=1, le=200)
+    locator: str | None = Field(default=None, max_length=200)
+    doi: str | None = Field(default=None, max_length=300)
     passage: str = Field(min_length=1, max_length=2000)
 
 class SynthesisRequest(BaseModel):
@@ -137,12 +139,18 @@ def export_review(review: ReviewExport):
         doc.add_paragraph(claim.claim + " [" + ", ".join(claim.citations) + "]")
     doc.add_heading("Evidence appendix", level=1)
     for key, source in review.sources.items():
-        doc.add_heading(f"{key}: {source.name}, page {source.page}", level=2)
+        doc.add_heading(f"{key}: {source.name}, {source.locator or chr(112)+chr(46)+str(source.page)}", level=2)
         doc.add_paragraph(source.passage)
         doc.add_paragraph("SHA-256: " + source.sha256)
     stream = BytesIO()
     doc.save(stream)
     return Response(stream.getvalue(), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document", headers={"Content-Disposition": "attachment; filename=Literature_Review.docx"})
+
+from backend.autonomous import autonomous
+
+@app.post("/research/autonomous")
+def research_autonomous(request: ResearchRequest):
+    return StreamingResponse((json.dumps(e)+"\n" for e in autonomous(request.manuscript,request.objective,request.limit)),media_type="application/x-ndjson",headers={"Cache-Control":"no-cache"})
 
 # Production frontend; API routes above remain available.
 from pathlib import Path
