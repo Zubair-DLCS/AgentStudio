@@ -6,14 +6,16 @@ on:
     paths:
       - '.github/workflows/live-benchmark.yml'
       - 'benchmarks/reliability.py'
+      - 'backend/providers.py'
 permissions:
   contents: read
 jobs:
   benchmark:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       AGENTSTUDIO_PROVIDER: ollama
+      AGENTSTUDIO_MODEL_TIMEOUT: '240'
       OLLAMA_MODEL: llama3.2:1b
       OLLAMA_URL: http://localhost:11434
     steps:
@@ -32,8 +34,11 @@ jobs:
             sleep 2
           done
           ollama pull "$OLLAMA_MODEL"
+          curl --fail --max-time 240 -sS http://localhost:11434/api/generate -d "{\"model\":\"$OLLAMA_MODEL\",\"prompt\":\"Say ready\",\"stream\":false,\"options\":{\"num_predict\":8}}"
       - name: Run benchmark
-        run: python -m benchmarks.reliability > benchmark-results.json
+        run: |
+          set -o pipefail
+          python -u -m benchmarks.reliability | tee benchmark-results.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
