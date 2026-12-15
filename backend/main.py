@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from backend.engine import execute
+from backend.engine import execute, execute_events
 from backend import storage
 
 app = FastAPI(title="AgentStudio")
@@ -47,6 +47,20 @@ def load_workflow(name: str):
     if workflow is None:
         raise HTTPException(status_code=404, detail="Workflow not found")
     return workflow
+
+from fastapi.responses import StreamingResponse
+import json
+
+@app.post("/execute/stream")
+def stream_workflow(workflow: Workflow):
+    def events():
+        try:
+            for event in execute_events([n.model_dump() for n in workflow.nodes],
+                                        [e.model_dump() for e in workflow.edges], workflow.prompt):
+                yield json.dumps(event) + "\n"
+        except ValueError as exc:
+            yield json.dumps({"status": "error", "message": str(exc)}) + "\n"
+    return StreamingResponse(events(), media_type="application/x-ndjson", headers={"Cache-Control": "no-cache"})
 
 # Production frontend; API routes above remain available.
 from pathlib import Path
