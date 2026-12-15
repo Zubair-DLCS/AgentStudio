@@ -21,3 +21,13 @@ def test_persistence(tmp_path, monkeypatch):
     assert client.get("/api/workflows/example").json() == payload
     assert client.get("/api/workflows").json() == {"names": ["example"]}
     assert client.get("/api/workflows/missing").status_code == 404
+
+
+def test_stream(monkeypatch):
+    import json
+    monkeypatch.setenv("AGENTSTUDIO_PROVIDER", "demo")
+    response = client.post("/api/execute/stream", json={"nodes": [{"id": "a", "label": "A"}], "edges": [], "prompt": "hello"})
+    assert response.status_code == 200
+    events = [json.loads(line) for line in response.text.splitlines()]
+    assert [event["status"] for event in events] == ["running", "completed"]
+    assert events[-1]["output"] == "[Demo: A] hello"
