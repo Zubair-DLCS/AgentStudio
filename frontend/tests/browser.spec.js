@@ -26,8 +26,11 @@ test('research workspace displays streamed evidence and review', async ({page}) 
  await page.goto('http://localhost:8000');
  await page.getByRole('button',{name:'Literature Review Expert'}).click();
  await page.getByLabel('Research objective').fill('RF jamming');
+ await expect(page.getByRole('button',{name:'Run autonomous review'})).toBeDisabled();
+ await page.getByRole('checkbox',{name:/I authorize sending search queries/}).check();
  await page.getByRole('button',{name:'Run autonomous review'}).click();
  await expect(page.getByText('Fixture claim',{exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Research integrity dashboard'})).toBeVisible();
  await page.getByText('E1 · Fixture paper · page 2',{exact:true}).click();
  await expect(page.getByText('Fixture evidence',{exact:true})).toBeVisible();
 });
