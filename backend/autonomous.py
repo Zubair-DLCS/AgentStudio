@@ -62,7 +62,17 @@ def autonomous(manuscript,objective,limit=10):
         return
     yield event("writing","Submitting extracted evidence to configured writer and auditor")
     try:
-        result=synthesize(objective,evidence[:40])
+        from concurrent.futures import ThreadPoolExecutor
+        from queue import Queue, Empty
+        queue=Queue()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(synthesize,objective,evidence[:40],notify=lambda stage,message:queue.put(event(stage,message)),revise=True)
+            while not future.done() or not queue.empty():
+                try:
+                    yield queue.get(timeout=0.5)
+                except Empty:
+                    pass
+            result=future.result()
         yield event("review","Model audit completed",review=result)
     except ValueError as exc:
         yield event("warning",str(exc))
