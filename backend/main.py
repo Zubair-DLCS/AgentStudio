@@ -62,6 +62,20 @@ def stream_workflow(workflow: Workflow):
             yield json.dumps({"status": "error", "message": str(exc)}) + "\n"
     return StreamingResponse(events(), media_type="application/x-ndjson", headers={"Cache-Control": "no-cache"})
 
+from pydantic import Field
+from backend.research import discover
+
+class ResearchRequest(BaseModel):
+    manuscript: str = Field(default="", max_length=200000)
+    objective: str = Field(min_length=3, max_length=1000)
+    limit: int = Field(default=10, ge=1, le=25)
+
+@app.post("/research/discover")
+def research_discover(request: ResearchRequest):
+    return StreamingResponse(
+        (json.dumps(event) + "\n" for event in discover(request.manuscript, request.objective, request.limit)),
+        media_type="application/x-ndjson", headers={"Cache-Control": "no-cache"})
+
 # Production frontend; API routes above remain available.
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
