@@ -28,6 +28,9 @@ def generate(label, incoming, instructions=""):
     if provider == "ollama":
         payload["max_tokens"] = 768
         payload["temperature"] = 0
+        if label in ("Literature writer", "Comparative analyst"):
+            payload["response_format"] = {"type": "json_object"}
+            payload["messages"][0]["content"] += "\nReturn a JSON object with a single key items containing the requested list."
     timeout = int(os.getenv("AGENTSTUDIO_MODEL_TIMEOUT", "180" if provider == "ollama" else "60"))
     request = Request(url,
                       data=json.dumps(payload).encode(),
