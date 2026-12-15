@@ -62,3 +62,22 @@ Local single-user prototype, not hardened for public deployment. Execution is se
 ## License
 
 Distributed under the [MIT License](LICENSE).
+
+
+## Literature Review Expert
+
+Open the Literature Review Expert workspace. Paste a manuscript or import TXT, Markdown, DOCX or a text-based PDF (15 MB maximum for Word/PDF). Enter a research objective and start scholarly search or autonomous review.
+
+- Discovery uses Crossref and optionally OpenAlex; a configured live model can assist query planning.
+- Automatic full text is limited to supported Europe PMC open-access records and recognized arXiv DOIs. Upload PDFs manually when retrieval is unavailable.
+- The writer produces evidence-linked claims, followed by model auditing and optional revision. Potential cross-paper disagreements are candidates for human assessment.
+- Export the review draft as Word, discovered DOI metadata as BibTeX, or the execution trace as JSON. Numbered and author-year citations are simplified formats, not publication-certified styles.
+- Local session storage retains manuscript and evidence in the browser until deleted. Live providers may receive manuscript excerpts and evidence. Do not submit confidential documents without authorization.
+
+### Validation
+
+Run `python -m pytest` from the repository root and `npm run build` inside frontend after installing dependencies. CI also checks Docker and browser behavior. For live-model smoke evaluation, configure a non-demo provider and run `python -m benchmarks.reliability`. The Live Benchmark workflow can also be started manually from GitHub Actions.
+
+### Limitations
+
+No OCR, exhaustive scholarly coverage, independent factual verification, or guarantee against prompt injection. DOI metadata is not proof of claim support. Model acceptance rates are not accuracy measurements. Review all claims, source identities, citations and candidate disagreements before publication. Synthetic benchmarks require independent human scoring.
