@@ -123,6 +123,7 @@ from io import BytesIO
 from fastapi.responses import Response
 
 class ReviewClaim(BaseModel):
+    theme: str = Field(default='Findings', max_length=100)
     claim: str = Field(max_length=2000)
     citations: list[str] = Field(max_length=40)
 
@@ -135,7 +136,13 @@ def export_review(review: ReviewExport):
     doc = Document()
     doc.add_heading("Literature Review — Draft", 0)
     doc.add_paragraph("Model-generated draft; human verification required. Evidence IDs are not verified bibliographic citations.")
-    for claim in review.claims:
+    order=['Background','Methods','Findings','Limitations','Research gaps']
+    previous=None
+    for claim in sorted(review.claims,key=lambda c:order.index(c.theme) if c.theme in order else len(order)):
+        theme=claim.theme if claim.theme in order else 'Other findings'
+        if theme!=previous:
+            doc.add_heading(theme,level=1)
+            previous=theme
         if not claim.citations or any(i not in review.sources for i in claim.citations):
             raise HTTPException(400, "Invalid evidence citation")
         doc.add_paragraph(claim.claim + " [" + ", ".join(claim.citations) + "]")
