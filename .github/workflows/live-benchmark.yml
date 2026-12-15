@@ -7,6 +7,10 @@ on:
       - '.github/workflows/live-benchmark.yml'
       - 'benchmarks/reliability.py'
       - 'backend/providers.py'
+      - 'backend/synthesis.py'
+concurrency:
+  group: live-benchmark-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -16,7 +20,7 @@ jobs:
     env:
       AGENTSTUDIO_PROVIDER: ollama
       AGENTSTUDIO_MODEL_TIMEOUT: '240'
-      OLLAMA_MODEL: llama3.2:1b
+      OLLAMA_MODEL: llama3.2:3b
       OLLAMA_URL: http://localhost:11434
     steps:
       - uses: actions/checkout@v4
