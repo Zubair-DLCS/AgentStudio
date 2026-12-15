@@ -7,17 +7,27 @@ from urllib.error import URLError
 def generate(label, incoming, instructions=""):
     if os.getenv("AGENTSTUDIO_PROVIDER", "demo") == "demo":
         return f"[Demo: {label}] {incoming}"
-    if os.getenv("AGENTSTUDIO_PROVIDER") != "openai":
+    provider = os.getenv("AGENTSTUDIO_PROVIDER")
+    configs = {
+        "openai": ("https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY", "OPENAI_MODEL", "gpt-4o-mini"),
+        "groq": ("https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY", "GROQ_MODEL", ""),
+        "ollama": (os.getenv("OLLAMA_URL", "http://localhost:11434").rstrip("/") + "/v1/chat/completions", "", "OLLAMA_MODEL", "llama3.2"),
+    }
+    if provider not in configs:
         raise ValueError("Unsupported provider")
-    key = os.getenv("OPENAI_API_KEY")
-    if not key:
-        raise ValueError("OPENAI_API_KEY is not configured")
-    payload = {"model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+    url, key_name, model_name, default_model = configs[provider]
+    key = os.getenv(key_name) if key_name else None
+    if key_name and not key:
+        raise ValueError(f"{key_name} is not configured")
+    model = os.getenv(model_name, default_model)
+    if not model:
+        raise ValueError(f"{model_name} is not configured")
+    payload = {"model": model,
                "messages": [{"role": "system", "content": instructions or f"You are the {label} agent."},
                             {"role": "user", "content": incoming}]}
-    request = Request("https://api.openai.com/v1/chat/completions",
+    request = Request(url,
                       data=json.dumps(payload).encode(),
-                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+                      headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})})
     try:
         with urlopen(request, timeout=60) as response:
             return json.load(response)["choices"][0]["message"]["content"]
