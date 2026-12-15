@@ -48,6 +48,20 @@ def retrieve(paper, objective, client):
         return {"name":paper["title"][:300],"doi":doi,"sha256":hashlib.sha256(data).hexdigest(),"passages":passages[:8],"source":paper,"format":"Europe PMC XML"}
     return None
 
+def balanced_evidence(evidence, limit=40):
+    groups={}
+    for passage in evidence:
+        key=passage.get("doi") or passage["sha256"]
+        groups.setdefault(key,[]).append(passage)
+    selected=[]
+    for rank in range(max(map(len,groups.values()),default=0)):
+        for group in groups.values():
+            if rank<len(group):
+                selected.append(group[rank])
+                if len(selected)>=limit:
+                    return selected
+    return selected
+
 def autonomous(manuscript,objective,limit=10):
     papers=[]
     for e in discover(manuscript,objective,limit):
@@ -79,7 +93,7 @@ def autonomous(manuscript,objective,limit=10):
         from queue import Queue, Empty
         queue=Queue()
         with ThreadPoolExecutor(max_workers=1) as pool:
-            future=pool.submit(synthesize,objective,evidence[:40],notify=lambda stage,message:queue.put(event(stage,message)),revise=True)
+            future=pool.submit(synthesize,objective,balanced_evidence(evidence),notify=lambda stage,message:queue.put(event(stage,message)),revise=True)
             while not future.done() or not queue.empty():
                 try:
                     yield queue.get(timeout=0.5)
@@ -89,4 +103,7 @@ def autonomous(manuscript,objective,limit=10):
         yield event("review","Model audit completed",review=result)
     except ValueError as exc:
         yield event("warning",str(exc))
+    except Exception:
+        yield event("error","Review provider failed; retry after checking provider configuration")
+        return
     yield event("complete","Research execution finished",count=len(evidence))
