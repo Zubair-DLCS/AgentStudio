@@ -2,7 +2,7 @@
 from collections import deque
 from backend.providers import generate
 
-def execute(nodes, edges, prompt):
+def execute_events(nodes, edges, prompt):
     by_id = {n["id"]: n for n in nodes}
     if len(by_id) != len(nodes):
         raise ValueError("Duplicate node IDs")
@@ -29,10 +29,12 @@ def execute(nodes, edges, prompt):
     if len(order) != len(nodes):
         raise ValueError("Workflow contains a cycle")
     outputs = {}
-    records = []
     for k in order:
         incoming = "\n".join(outputs[p] for p in parents[k]) if parents[k] else prompt
+        yield {"id": k, "status": "running"}
         output = generate(by_id[k].get('label', k), incoming, by_id[k].get('instructions', ''))
         outputs[k] = output
-        records.append({"id": k, "status": "completed", "output": output})
-    return records
+        yield {"id": k, "status": "completed", "output": output}
+
+def execute(nodes, edges, prompt):
+    return [event for event in execute_events(nodes, edges, prompt) if event["status"] == "completed"]
