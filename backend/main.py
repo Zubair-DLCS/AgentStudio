@@ -103,6 +103,8 @@ class EvidenceInput(BaseModel):
     page: int = Field(ge=1, le=200)
     locator: str | None = Field(default=None, max_length=200)
     doi: str | None = Field(default=None, max_length=300)
+    authors: list[str] = Field(default_factory=list, max_length=100)
+    year: int | None = None
     passage: str = Field(min_length=1, max_length=2000)
 
 class SynthesisRequest(BaseModel):
@@ -137,11 +139,17 @@ def export_review(review: ReviewExport):
         if not claim.citations or any(i not in review.sources for i in claim.citations):
             raise HTTPException(400, "Invalid evidence citation")
         doc.add_paragraph(claim.claim + " [" + ", ".join(claim.citations) + "]")
+    doc.add_heading("Source references", level=1)
+    seen = set()
+    for source in review.sources.values():
+        if source.doi and source.doi not in seen:
+            seen.add(source.doi)
+            doc.add_paragraph(f"{', '.join(source.authors) or 'Author unknown'} ({source.year or 'n.d.'}). {source.name}. https://doi.org/{source.doi}")
     doc.add_heading("Evidence appendix", level=1)
     for key, source in review.sources.items():
         doc.add_heading(f"{key}: {source.name}, {source.locator or chr(112)+chr(46)+str(source.page)}", level=2)
         doc.add_paragraph(source.passage)
-        doc.add_paragraph("SHA-256: " + source.sha256)
+        if source.doi:\n            doc.add_paragraph("DOI: " + source.doi)\n        doc.add_paragraph("SHA-256: " + source.sha256)
     stream = BytesIO()
     doc.save(stream)
     return Response(stream.getvalue(), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document", headers={"Content-Disposition": "attachment; filename=Literature_Review.docx"})
