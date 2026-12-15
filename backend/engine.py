@@ -1,5 +1,6 @@
 """Deterministic demo workflow executor."""
 from collections import deque
+from backend.providers import generate
 
 def execute(nodes, edges, prompt):
     by_id = {n["id"]: n for n in nodes}
@@ -31,7 +32,7 @@ def execute(nodes, edges, prompt):
     records = []
     for k in order:
         incoming = "\n".join(outputs[p] for p in parents[k]) if parents[k] else prompt
-        output = f"[Demo: {by_id[k].get('label', k)}] {incoming}"
+        output = generate(by_id[k].get('label', k), incoming, by_id[k].get('instructions', ''))
         outputs[k] = output
         records.append({"id": k, "status": "completed", "output": output})
     return records
