@@ -1,6 +1,11 @@
 name: Live model benchmark
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/live-benchmark.yml'
+      - 'benchmarks/reliability.py'
 permissions:
   contents: read
 jobs:
