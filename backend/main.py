@@ -149,7 +149,9 @@ def export_review(review: ReviewExport):
     for key, source in review.sources.items():
         doc.add_heading(f"{key}: {source.name}, {source.locator or chr(112)+chr(46)+str(source.page)}", level=2)
         doc.add_paragraph(source.passage)
-        if source.doi:\n            doc.add_paragraph("DOI: " + source.doi)\n        doc.add_paragraph("SHA-256: " + source.sha256)
+        if source.doi:
+            doc.add_paragraph("DOI: " + source.doi)
+        doc.add_paragraph("SHA-256: " + source.sha256)
     stream = BytesIO()
     doc.save(stream)
     return Response(stream.getvalue(), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document", headers={"Content-Disposition": "attachment; filename=Literature_Review.docx"})
