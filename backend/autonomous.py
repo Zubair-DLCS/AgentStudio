@@ -1,0 +1,69 @@
+"""Fixed-host Europe PMC open-access retrieval; no arbitrary URL fetching."""
+import httpx
+from backend.research import discover,event
+from backend.evidence import extract_pdf
+from backend.synthesis import synthesize
+import re
+
+def retrieve(paper, objective, client):
+    doi=paper["doi"]
+    r=client.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search",params={"query":'DOI:"'+doi+'" AND OPEN_ACCESS:Y',"format":"json","pageSize":5})
+    r.raise_for_status()
+    for item in r.json().get("resultList",{}).get("result",[]):
+        pmc=item.get("pmcid","")
+        if item.get("doi","").lower()!=doi or not re.fullmatch(r"PMC[0-9]+",pmc):
+            continue
+        with client.stream("GET","https://www.ebi.ac.uk/europepmc/webservices/rest/"+pmc+"/fullTextXML") as response:
+            response.raise_for_status()
+            data=bytearray()
+            for chunk in response.iter_bytes():
+                if len(data)+len(chunk)>5_000_000:
+                    raise ValueError("Full text too large")
+                data.extend(chunk)
+        from defusedxml.ElementTree import fromstring
+        import hashlib
+        from backend.research import terms
+        root=fromstring(bytes(data))
+        target=set(terms(objective))
+        passages=[]
+        for i,p in enumerate(root.findall(".//body//p"),1):
+            text=" ".join("".join(p.itertext()).split())[:2000]
+            score=len(set(terms(text)) & target)
+            if score and len(text)>=40:
+                passages.append({"page":1,"locator":"XML body paragraph "+str(i),"passage":text,"keyword_matches":score})
+        passages.sort(key=lambda p:p["keyword_matches"],reverse=True)
+        return {"name":paper["title"][:300],"doi":doi,"sha256":hashlib.sha256(data).hexdigest(),"passages":passages[:8],"source":paper,"format":"Europe PMC XML"}
+    return None
+
+def autonomous(manuscript,objective,limit=10):
+    papers=[]
+    for e in discover(manuscript,objective,limit):
+        yield e if e["stage"]!="complete" else event("discovery_complete",e["message"],count=e["count"])
+        if e["stage"]=="paper":
+            papers.append(e["paper"])
+        if e["stage"]=="error":
+            return
+    evidence=[]
+    with httpx.Client(timeout=20,follow_redirects=False) as client:
+        for paper in papers:
+            yield event("retrieve","Checking Europe PMC open-access full text",doi=paper["doi"])
+            try:
+                doc=retrieve(paper,objective,client)
+                if not doc:
+                    yield event("warning","No matching Europe PMC open-access full text",doi=paper["doi"])
+                    continue
+                yield event("fulltext","Extracted full-text candidate passages",document=doc)
+                for p in doc["passages"]:
+                    evidence.append({"name":doc["name"],"sha256":doc["sha256"],"page":1,"locator":p["locator"],"doi":doc["doi"],"passage":p["passage"]})
+            except Exception:
+                yield event("warning","Full-text retrieval or parsing failed",doi=paper["doi"])
+    if not evidence:
+        yield event("complete","No accessible evidence; review generation abstained",count=0)
+        return
+    yield event("writing","Submitting extracted evidence to configured writer and auditor")
+    try:
+        result=synthesize(objective,evidence[:40])
+        yield event("review","Model audit completed",review=result)
+    except ValueError as exc:
+        yield event("warning",str(exc))
+    yield event("complete","Research execution finished",count=len(evidence))
