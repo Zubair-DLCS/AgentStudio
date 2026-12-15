@@ -16,3 +16,18 @@ test('execute, save and reload a demo workflow', async ({page}) => {
   await page.getByRole('button', {name:'+ Add agent',exact:true}).click();
   await expect(page.getByLabel('Agent name')).toHaveValue('New agent');
 });
+
+test('research workspace displays streamed evidence and review', async ({page}) => {
+ await page.route('**/api/research/autonomous', route => route.fulfill({status:200,contentType:'application/x-ndjson',body:[
+ {stage:'search',message:'Searching fixture',query:'RF jamming'},
+ {stage:'review',message:'Audit completed',review:{claims:[{claim:'Fixture claim',citations:['E1']}],rejected:[],sources:{E1:{name:'Fixture paper',page:2,passage:'Fixture evidence',sha256:'a'.repeat(64)}},notice:'Test fixture'}},
+ {stage:'complete',message:'Research execution finished'}
+ ].map(e=>JSON.stringify(e)).join('\n')+'\n'}));
+ await page.goto('http://localhost:8000');
+ await page.getByRole('button',{name:'Literature Review Expert'}).click();
+ await page.getByLabel('Research objective').fill('RF jamming');
+ await page.getByRole('button',{name:'Run autonomous review'}).click();
+ await expect(page.getByText('Fixture claim',{exact:true})).toBeVisible();
+ await page.getByText('E1 · Fixture paper · page 2',{exact:true}).click();
+ await expect(page.getByText('Fixture evidence',{exact:true})).toBeVisible();
+});
