@@ -20,23 +20,71 @@ def record(item):
             "year": date[0] if date else None, "url": "https://doi.org/" + doi,
             "source": "Crossref", "evidence_level": "metadata_only"}
 
-def discover(manuscript, objective, limit=10, client=None):
+from collections import Counter
+import os
+
+STOP = set("the and for with from that this are was were have has been into using use study research paper results their which these those can will our based also such than more not its about review literature develop".split())
+
+def terms(text):
+    return [w for w in re.findall(r"[a-z][a-z0-9-]{2,}", text.lower()) if w not in STOP]
+
+def plan(manuscript, objective):
     query = objective.strip()
+    keywords = [w for w, _ in Counter(terms(manuscript)).most_common(8)]
+    queries = [query]
+    if keywords:
+        queries.append(" ".join(terms(query)[:8] + keywords[:5]))
+        queries.append(" ".join(keywords))
+    return list(dict.fromkeys(q for q in queries if q)), keywords
+
+def discover(manuscript, objective, limit=10, client=None):
+    queries, keywords = plan(manuscript, objective)
     yield event("input", "Research objective and manuscript received", manuscript_characters=len(manuscript))
-    yield event("search", "Searching Crossref using the supplied objective", query=query)
+    yield event("plan", "Frequency-based manuscript keyword extraction (not semantic analysis)", keywords=keywords, queries=queries)
     own = client is None
     client = client or httpx.Client(timeout=20, headers={"User-Agent": "AgentStudioResearch/0.2"})
     try:
-        response = client.get(BASE + "/works", params={"query.bibliographic": query, "rows": limit})
-        response.raise_for_status()
-        items = response.json()["message"]["items"]
-        seen = set()
+        candidates = {}
+        successes = 0
+        for query in queries:
+            yield event("search", "Searching Crossref", query=query)
+            try:
+                response = client.get(BASE + "/works", params={"query.bibliographic": query, "rows": limit})
+                response.raise_for_status()
+                for item in response.json()["message"]["items"]:
+                    doi = normalize_doi(item.get("DOI", ""))
+                    if doi:
+                        candidates.setdefault(doi, item)
+                successes += 1
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                yield event("warning", "Crossref query failed", query=query)
+            if os.getenv("OPENALEX_API_KEY"):
+                yield event("search", "Searching OpenAlex", query=query)
+                try:
+                    response = client.get("https://api.openalex.org/works", params={"search":query,"per-page":limit,"api_key":os.environ["OPENALEX_API_KEY"]})
+                    response.raise_for_status()
+                    for item in response.json()["results"]:
+                        doi = normalize_doi(item.get("doi") or "")
+                        if doi:
+                            candidates.setdefault(doi, {"title":[item.get("display_name") or ""]})
+                    successes += 1
+                except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                    yield event("warning", "OpenAlex query failed", query=query)
+        if not successes:
+            yield event("error", "Scholarly search failed; no results fabricated")
+            return
+        if not os.getenv("OPENALEX_API_KEY"):
+            yield event("notice", "OpenAlex skipped: API key not configured")
+        target = set(terms(objective)) | set(keywords)
+        def score(item):
+            title = set(terms(" ".join(item.get("title") or [])))
+            return len(title & target) / max(1, len(target))
+        ranked = sorted(candidates.items(), key=lambda pair: score(pair[1]), reverse=True)
+        yield event("rank", "Ranked unique candidates by lexical title overlap; not a relevance verdict", count=len(ranked))
         count = 0
-        for item in items:
-            doi = normalize_doi(item.get("DOI", ""))
-            if not doi or doi in seen:
-                continue
-            seen.add(doi)
+        for doi, item in ranked:
+            if count >= limit:
+                break
             yield event("verify", "Checking DOI metadata", doi=doi)
             try:
                 check = client.get(BASE + "/works/" + doi)
@@ -44,14 +92,13 @@ def discover(manuscript, objective, limit=10, client=None):
                 paper = record(check.json()["message"])
                 if paper["doi"] != doi or not paper["title"]:
                     raise ValueError("Metadata mismatch")
+                paper["lexical_score"] = round(score({"title":[paper["title"]]}), 3)
             except (httpx.HTTPError, ValueError, KeyError, TypeError):
                 yield event("warning", "DOI metadata verification failed", doi=doi)
                 continue
             count += 1
             yield event("paper", "DOI metadata retrieved", paper=paper)
         yield event("complete", "Discovery finished; relevance and claim support are not verified", count=count)
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        yield event("error", "Scholarly search failed; no results fabricated")
     finally:
         if own:
             client.close()
