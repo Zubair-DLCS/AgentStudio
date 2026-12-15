@@ -114,6 +114,36 @@ def research_synthesize(request: SynthesisRequest):
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
+from docx import Document
+from io import BytesIO
+from fastapi.responses import Response
+
+class ReviewClaim(BaseModel):
+    claim: str = Field(max_length=2000)
+    citations: list[str] = Field(max_length=40)
+
+class ReviewExport(BaseModel):
+    claims: list[ReviewClaim] = Field(max_length=30)
+    sources: dict[str, EvidenceInput] = Field(max_length=40)
+
+@app.post("/research/export")
+def export_review(review: ReviewExport):
+    doc = Document()
+    doc.add_heading("Literature Review — Draft", 0)
+    doc.add_paragraph("Model-generated draft; human verification required. Evidence IDs are not verified bibliographic citations.")
+    for claim in review.claims:
+        if not claim.citations or any(i not in review.sources for i in claim.citations):
+            raise HTTPException(400, "Invalid evidence citation")
+        doc.add_paragraph(claim.claim + " [" + ", ".join(claim.citations) + "]")
+    doc.add_heading("Evidence appendix", level=1)
+    for key, source in review.sources.items():
+        doc.add_heading(f"{key}: {source.name}, page {source.page}", level=2)
+        doc.add_paragraph(source.passage)
+        doc.add_paragraph("SHA-256: " + source.sha256)
+    stream = BytesIO()
+    doc.save(stream)
+    return Response(stream.getvalue(), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document", headers={"Content-Disposition": "attachment; filename=Literature_Review.docx"})
+
 # Production frontend; API routes above remain available.
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
