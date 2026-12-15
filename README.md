@@ -57,4 +57,8 @@ npm run dev
 
 ## Limitations
 
-Local single-user prototype, not hardened for public deployment. Execution is sequential in topological order, with streamed per-agent status and output, but no external agent tools. Demo responses are simulated. Demo-mode CI run #14 passed backend, frontend and container checks, including streaming API tests. Live model calls and browser interactions remain unverified. Subsequent commits require fresh CI.
+Local single-user prototype, not hardened for public deployment. Execution is sequential in topological order, with streamed per-agent status and output, but no external agent tools. Demo responses are simulated. Demo-mode CI run #18 passed backend, frontend and container checks, including streaming API tests. Live model calls and browser interactions remain unverified. Subsequent commits require fresh CI.
+
+## License
+
+Distributed under the [MIT License](LICENSE).
