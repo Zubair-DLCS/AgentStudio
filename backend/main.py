@@ -95,6 +95,25 @@ async def research_evidence(request: Request, objective: str):
     except (ValueError, PdfReadError) as exc:
         raise HTTPException(400, "Invalid or unsupported PDF") from exc
 
+from backend.synthesis import synthesize
+
+class EvidenceInput(BaseModel):
+    name: str = Field(max_length=300)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    page: int = Field(ge=1, le=200)
+    passage: str = Field(min_length=1, max_length=2000)
+
+class SynthesisRequest(BaseModel):
+    objective: str = Field(min_length=3, max_length=1000)
+    evidence: list[EvidenceInput] = Field(min_length=1, max_length=40)
+
+@app.post("/research/synthesize")
+def research_synthesize(request: SynthesisRequest):
+    try:
+        return synthesize(request.objective, [e.model_dump() for e in request.evidence])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
 # Production frontend; API routes above remain available.
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
