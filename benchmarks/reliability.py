@@ -27,6 +27,9 @@ def main():
             rows.append({"case":name,"accepted":result["claims"],"rejected":result["rejected"],"requires_human_scoring":True,"invalid_citation_count":sum(i not in result["sources"] for c in result["claims"] for i in c["citations"])})
         except ValueError as exc:
             rows.append({"case":name,"error":str(exc)})
-    print(json.dumps({"notice":"Synthetic smoke benchmark; accepted claims require independent human scoring.","cases":rows},indent=2))
+    failures = sum(bool(row.get("error")) or not row.get("accepted") or bool(row.get("invalid_citation_count")) for row in rows)
+    print(json.dumps({"execution_failures": failures, "notice":"Synthetic smoke benchmark; accepted claims require independent human scoring.","cases":rows},indent=2))
+    if failures:
+        raise SystemExit(1)
 if __name__=="__main__":
     main()
