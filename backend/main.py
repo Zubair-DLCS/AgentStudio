@@ -1,12 +1,14 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from backend.engine import execute
+from backend import storage
 
 app = FastAPI(title="AgentStudio")
 
 class Node(BaseModel):
     id: str
     label: str
+    instructions: str = ''
 
 class Edge(BaseModel):
     source: str
@@ -29,3 +31,19 @@ def run(workflow: Workflow):
                                    workflow.prompt)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+@app.get("/workflows")
+def list_workflows():
+    return {"names": storage.names()}
+
+@app.put("/workflows/{name}")
+def save_workflow(name: str, workflow: dict):
+    storage.save(name, workflow)
+    return {"saved": name}
+
+@app.get("/workflows/{name}")
+def load_workflow(name: str):
+    workflow = storage.load(name)
+    if workflow is None:
+        raise HTTPException(status_code=404, detail="Workflow not found")
+    return workflow
