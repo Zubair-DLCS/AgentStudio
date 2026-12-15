@@ -1,0 +1,29 @@
+import React, {useState, useCallback} from 'react';
+import {createRoot} from 'react-dom/client';
+import {ReactFlow, Background, Controls, MiniMap, useNodesState, useEdgesState, addEdge} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import './style.css';
+
+function App(){
+ const [nodes,setNodes,onNodesChange]=useNodesState([{id:'planner',position:{x:80,y:80},data:{label:'Planner'}},{id:'reviewer',position:{x:340,y:80},data:{label:'Reviewer'}}]);
+ const [edges,setEdges,onEdgesChange]=useEdgesState([{id:'initial',source:'planner',target:'reviewer'}]);
+ const [selected,setSelected]=useState(null);
+ const [prompt,setPrompt]=useState('');
+ const [records,setRecords]=useState([]);
+ const [error,setError]=useState('');
+ const [busy,setBusy]=useState(false);
+ const onConnect=useCallback(c=>setEdges(es=>addEdge(c,es)),[setEdges]);
+ const active=nodes.find(n=>n.id===selected);
+ function addAgent(){const id=crypto.randomUUID();setNodes(ns=>[...ns,{id,position:{x:100+ns.length*25,y:180+ns.length*25},data:{label:'New agent'}}]);setSelected(id);}
+ async function run(){
+  setBusy(true);setError('');setRecords([]);
+  try{
+   const response=await fetch('/api/execute',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nodes:nodes.map(n=>({id:n.id,label:n.data.label})),edges:edges.map(e=>({source:e.source,target:e.target})),prompt})});
+   const result=await response.json();
+   if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:'Execution failed');
+   setRecords(result.records);
+  }catch(e){setError(e.message);}finally{setBusy(false);}
+ }
+ return <main><header><h1>AgentStudio</h1><span>Demo provider · No API key required</span></header><section className="workspace"><aside><h2>Workflow</h2><button onClick={addAgent}>+ Add agent</button><p>Drag nodes and connect their handles. Select a node to edit its name.</p>{active&&<label>Agent name<input value={active.data.label} onChange={e=>setNodes(ns=>ns.map(n=>n.id===selected?{...n,data:{...n.data,label:e.target.value}}:n))}/></label>}<label>Task<textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Enter a task"/></label><button disabled={busy||!nodes.length||!prompt.trim()} onClick={run}>{busy?'Running…':'Run workflow'}</button></aside><div className="canvas"><ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={(_,n)=>setSelected(n.id)} onPaneClick={()=>setSelected(null)} fitView><Background/><Controls/><MiniMap/></ReactFlow></div><aside aria-live="polite"><h2>Execution</h2>{error&&<p role="alert">{error}</p>}{!records.length&&!error&&<p>No execution results yet.</p>}{records.map(r=><article key={r.id}><strong>{r.id} · {r.status}</strong><pre>{r.output}</pre></article>)}</aside></section></main>
+}
+createRoot(document.getElementById('root')).render(<App/>);
