@@ -7,6 +7,19 @@ import re
 
 def retrieve(paper, objective, client):
     doi=paper["doi"]
+    match=re.fullmatch(r"10\.48550/arxiv\.([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?)",doi,re.I)
+    if match:
+        with client.stream("GET","https://arxiv.org/pdf/"+match.group(1)) as response:
+            response.raise_for_status()
+            data=bytearray()
+            for chunk in response.iter_bytes():
+                if len(data)+len(chunk)>15_000_000:
+                    raise ValueError("PDF too large")
+                data.extend(chunk)
+        doc=extract_pdf(bytes(data),objective)
+        for p in doc["passages"]:
+            p["locator"]="PDF page "+str(p["page"])
+        return {**doc,"name":paper["title"][:300],"doi":doi,"source":paper,"format":"arXiv PDF","passages":doc["passages"][:8]}
     r=client.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search",params={"query":'DOI:"'+doi+'" AND OPEN_ACCESS:Y',"format":"json","pageSize":5})
     r.raise_for_status()
     for item in r.json().get("resultList",{}).get("result",[]):
@@ -46,15 +59,15 @@ def autonomous(manuscript,objective,limit=10):
     evidence=[]
     with httpx.Client(timeout=20,follow_redirects=False) as client:
         for paper in papers:
-            yield event("retrieve","Checking Europe PMC open-access full text",doi=paper["doi"])
+            yield event("retrieve","Checking arXiv or Europe PMC open-access full text",doi=paper["doi"])
             try:
                 doc=retrieve(paper,objective,client)
                 if not doc:
-                    yield event("warning","No matching Europe PMC open-access full text",doi=paper["doi"])
+                    yield event("warning","No matching supported open-access full text",doi=paper["doi"])
                     continue
                 yield event("fulltext","Extracted full-text candidate passages",document=doc)
                 for p in doc["passages"]:
-                    evidence.append({"name":doc["name"],"sha256":doc["sha256"],"page":1,"locator":p["locator"],"doi":doc["doi"],"authors":paper.get("authors",[]),"year":paper.get("year"),"passage":p["passage"]})
+                    evidence.append({"name":doc["name"],"sha256":doc["sha256"],"page":p["page"],"locator":p["locator"],"doi":doc["doi"],"authors":paper.get("authors",[]),"year":paper.get("year"),"passage":p["passage"]})
             except Exception:
                 yield event("warning","Full-text retrieval or parsing failed",doi=paper["doi"])
     if not evidence:
