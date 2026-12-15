@@ -33,12 +33,26 @@ function App(){
  async function run(){
   setBusy(true);setError('');setRecords([]);
   try{
-   const response=await fetch('/api/execute',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nodes:nodes.map(n=>({id:n.id,label:n.data.label,instructions:n.data.instructions||''})),edges:edges.map(e=>({source:e.source,target:e.target})),prompt})});
-   const result=await response.json();
-   if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:'Execution failed');
-   setRecords(result.records);
+   const response=await fetch('/api/execute/stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nodes:nodes.map(n=>({id:n.id,label:n.data.label,instructions:n.data.instructions||''})),edges:edges.map(e=>({source:e.source,target:e.target})),prompt})});
+   if(!response.ok||!response.body)throw new Error('Execution failed');
+   const reader=response.body.getReader(), decoder=new TextDecoder();
+   let buffer='';
+   function consume(line){
+     if(!line.trim())return;
+     const event=JSON.parse(line);
+     if(event.status==='error')throw new Error(event.message);
+     setRecords(old=>[...old.filter(r=>r.id!==event.id),event]);
+   }
+   try{
+     while(true){const {done,value}=await reader.read();if(done)break;
+       buffer+=decoder.decode(value,{stream:true});
+       const lines=buffer.split('\n');buffer=lines.pop();lines.forEach(consume);
+     }
+     buffer+=decoder.decode();consume(buffer);
+   }finally{await reader.cancel();reader.releaseLock();}
+
   }catch(e){setError(e.message);}finally{setBusy(false);}
  }
- return <main><header><h1>AgentStudio</h1><span>Visual agent workflows</span></header><section className="workspace"><aside><h2>Workflow</h2><label>Templates<select defaultValue='' onChange={e=>{if(e.target.value)template(e.target.value);e.target.value='';}}><option value=''>Choose template</option><option value='review'>Writer / reviewer / editor</option><option value='team'>Specialist team</option></select></label><button onClick={addAgent}>+ Add agent</button><p>Drag nodes and connect their handles. Select a node to edit its name.</p>{active&&<label>Agent name<input value={active.data.label} onChange={e=>setNodes(ns=>ns.map(n=>n.id===selected?{...n,data:{...n.data,label:e.target.value}}:n))}/></label>}{active&&<label>Instructions<textarea value={active.data.instructions||''} onChange={e=>setNodes(ns=>ns.map(n=>n.id===selected?{...n,data:{...n.data,instructions:e.target.value}}:n))}/></label>}<label>Saved workflows<select value='' onChange={e=>setName(e.target.value)}><option value=''>Choose saved workflow</option>{savedNames.map(n=><option key={n} value={n}>{n}</option>)}</select></label><label>Workflow name<input value={name} onChange={e=>setName(e.target.value)}/></label><button disabled={!name.trim()} onClick={()=>persist(false)}>Save workflow</button><button disabled={!name.trim()} onClick={()=>persist(true)}>Load workflow</button><button onClick={exportWorkflow}>Export JSON</button>{notice&&<p role='status'>{notice}</p>}<label>Task<textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Enter a task"/></label><button disabled={busy||!nodes.length||!prompt.trim()} onClick={run}>{busy?'Running…':'Run workflow'}</button></aside><div className="canvas"><ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={(_,n)=>setSelected(n.id)} onPaneClick={()=>setSelected(null)} fitView><Background/><Controls/><MiniMap/></ReactFlow></div><aside aria-live="polite"><h2>Execution</h2>{error&&<p role="alert">{error}</p>}{!records.length&&!error&&<p>No execution results yet.</p>}{records.map(r=><article key={r.id}><strong>{r.id} · {r.status}</strong><pre>{r.output}</pre></article>)}</aside></section></main>
+ return <main><header><h1>AgentStudio</h1><span>Visual agent workflows</span></header><section className="workspace"><aside><h2>Workflow</h2><label>Templates<select defaultValue='' onChange={e=>{if(e.target.value)template(e.target.value);e.target.value='';}}><option value=''>Choose template</option><option value='review'>Writer / reviewer / editor</option><option value='team'>Specialist team</option></select></label><button onClick={addAgent}>+ Add agent</button><p>Drag nodes and connect their handles. Select a node to edit its name.</p>{active&&<label>Agent name<input value={active.data.label} onChange={e=>setNodes(ns=>ns.map(n=>n.id===selected?{...n,data:{...n.data,label:e.target.value}}:n))}/></label>}{active&&<label>Instructions<textarea value={active.data.instructions||''} onChange={e=>setNodes(ns=>ns.map(n=>n.id===selected?{...n,data:{...n.data,instructions:e.target.value}}:n))}/></label>}<label>Saved workflows<select value='' onChange={e=>setName(e.target.value)}><option value=''>Choose saved workflow</option>{savedNames.map(n=><option key={n} value={n}>{n}</option>)}</select></label><label>Workflow name<input value={name} onChange={e=>setName(e.target.value)}/></label><button disabled={!name.trim()} onClick={()=>persist(false)}>Save workflow</button><button disabled={!name.trim()} onClick={()=>persist(true)}>Load workflow</button><button onClick={exportWorkflow}>Export JSON</button>{notice&&<p role='status'>{notice}</p>}<label>Task<textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Enter a task"/></label><button disabled={busy||!nodes.length||!prompt.trim()} onClick={run}>{busy?'Running…':'Run workflow'}</button></aside><div className="canvas"><ReactFlow nodes={nodes.map(n=>({...n,style:{...n.style,borderColor:records.find(r=>r.id===n.id)?.status==='completed'?'#16a34a':records.find(r=>r.id===n.id)?.status==='running'?'#f59e0b':undefined,borderWidth:2}}))} edges={edges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={(_,n)=>setSelected(n.id)} onPaneClick={()=>setSelected(null)} fitView><Background/><Controls/><MiniMap/></ReactFlow></div><aside aria-live="polite"><h2>Execution</h2>{error&&<p role="alert">{error}</p>}{!records.length&&!error&&<p>No execution results yet.</p>}{records.map(r=><article key={r.id}><strong>{r.id} · {r.status}</strong><pre>{r.output||'Processing…'}</pre></article>)}</aside></section></main>
 }
 createRoot(document.getElementById('root')).render(<App/>);
