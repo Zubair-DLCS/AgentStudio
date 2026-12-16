@@ -5,7 +5,7 @@ from backend.evidence import extract_pdf
 from backend.synthesis import synthesize
 import re
 
-def retrieve(paper, objective, client):
+def retrieve(paper, objective, client, max_passages=8):
     doi=paper["doi"]
     match=re.fullmatch(r"10\.48550/arxiv\.([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?)",doi,re.I)
     if match:
@@ -19,7 +19,7 @@ def retrieve(paper, objective, client):
         doc=extract_pdf(bytes(data),objective)
         for p in doc["passages"]:
             p["locator"]="PDF page "+str(p["page"])
-        return {**doc,"name":paper["title"][:300],"doi":doi,"source":paper,"format":"arXiv PDF","passages":doc["passages"][:8]}
+        return {**doc,"source_url":"https://arxiv.org/pdf/"+match.group(1),"name":paper["title"][:300],"doi":doi,"source":paper,"format":"arXiv PDF","passages":doc["passages"][:max_passages]}
     r=client.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search",params={"query":'DOI:"'+doi+'" AND OPEN_ACCESS:Y',"format":"json","pageSize":5})
     r.raise_for_status()
     for item in r.json().get("resultList",{}).get("result",[]):
@@ -45,7 +45,7 @@ def retrieve(paper, objective, client):
             if score and len(text)>=40:
                 passages.append({"page":1,"locator":"XML body paragraph "+str(i),"passage":text,"keyword_matches":score})
         passages.sort(key=lambda p:p["keyword_matches"],reverse=True)
-        return {"name":paper["title"][:300],"doi":doi,"sha256":hashlib.sha256(data).hexdigest(),"passages":passages[:8],"source":paper,"format":"Europe PMC XML"}
+        return {"source_url":"https://www.ebi.ac.uk/europepmc/webservices/rest/"+pmc+"/fullTextXML","name":paper["title"][:300],"doi":doi,"sha256":hashlib.sha256(data).hexdigest(),"passages":passages[:max_passages],"source":paper,"format":"Europe PMC XML"}
     return None
 
 def balanced_evidence(evidence, limit=40):
@@ -81,7 +81,7 @@ def autonomous(manuscript,objective,limit=10):
                     continue
                 yield event("fulltext","Extracted full-text candidate passages",document=doc)
                 for p in doc["passages"]:
-                    evidence.append({"name":doc["name"],"sha256":doc["sha256"],"page":p["page"],"locator":p["locator"],"doi":doc["doi"],"authors":paper.get("authors",[]),"year":paper.get("year"),"passage":p["passage"]})
+                    evidence.append({"name":doc["name"],"sha256":doc["sha256"],"page":p["page"],"locator":p["locator"],"doi":doc["doi"],"authors":paper.get("authors",[]),"year":paper.get("year"),"passage":p["passage"],"source_url":doc["source_url"]})
             except Exception:
                 yield event("warning","Full-text retrieval or parsing failed",doi=paper["doi"])
     if not evidence:

@@ -102,6 +102,7 @@ class EvidenceInput(BaseModel):
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     page: int = Field(ge=1, le=200)
     locator: str | None = Field(default=None, max_length=200)
+    source_url: str | None = Field(default=None, max_length=1000)
     doi: str | None = Field(default=None, max_length=300)
     authors: list[str] = Field(default_factory=list, max_length=100)
     year: int | None = None
@@ -179,6 +180,8 @@ def export_review(review: ReviewExport, style: str = "evidence"):
         doc.add_paragraph(source.passage)
         if source.doi:
             doc.add_paragraph("DOI: " + source.doi)
+        if source.source_url:
+            doc.add_paragraph("Source URL (provenance, not identity verification): " + source.source_url)
         doc.add_paragraph("SHA-256: " + source.sha256)
     stream = BytesIO()
     doc.save(stream)

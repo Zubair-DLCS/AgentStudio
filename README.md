@@ -35,7 +35,7 @@ Set AGENTSTUDIO_PROVIDER=openai and OPENAI_API_KEY in your local environment or 
 - Groq: set AGENTSTUDIO_PROVIDER=groq, GROQ_API_KEY and GROQ_MODEL.
 - Ollama: set AGENTSTUDIO_PROVIDER=ollama and OLLAMA_MODEL. Start Ollama separately and configure OLLAMA_URL if needed. The Compose default points to the host; ensure Ollama is reachable from the container without exposing it publicly.
 
-These integrations have not been verified against live models.
+Ollama Qwen 2.5 7B has previously passed the ten-case synthetic smoke benchmark. This does not establish general scientific accuracy; other provider integrations require separate validation.
 
 ## Development
 
@@ -57,7 +57,7 @@ npm run dev
 
 ## Limitations
 
-Local single-user prototype, not hardened for public deployment. Execution is sequential in topological order, with streamed per-agent status and output, but no external agent tools. Demo responses are simulated. Demo-mode CI run #18 passed backend, frontend and container checks, including streaming API tests. Live model calls and browser interactions remain unverified. Subsequent commits require fresh CI.
+Local single-user prototype, not hardened for public deployment. Execution is sequential in topological order, with streamed per-agent status and output, but no external agent tools. Demo responses are simulated. Demo-mode CI run #18 passed backend, frontend and container checks, including streaming API tests. Subsequent commits require fresh CI; browser research tests use simulated responses.
 
 ## License
 
@@ -68,7 +68,7 @@ Distributed under the [MIT License](LICENSE).
 
 Open the Literature Review Expert workspace. Paste a manuscript or import TXT, Markdown, DOCX or a text-based PDF (15 MB maximum for Word/PDF). Enter a research objective and start scholarly search or autonomous review.
 
-- Discovery uses Crossref and optionally OpenAlex; a configured live model can assist query planning.
+- Discovery uses Crossref and optionally OpenAlex, with DataCite lookup for arXiv DOIs and direct DOI lookup in the discovery interface; a configured live model can assist query planning.
 - Automatic full text is limited to supported Europe PMC open-access records and recognized arXiv DOIs. Upload PDFs manually when retrieval is unavailable.
 - The writer produces evidence-linked claims, followed by model auditing and optional revision. Potential cross-paper disagreements are candidates for human assessment.
 - Export the review draft as Word, discovered DOI metadata as BibTeX, or the execution trace as JSON. Numbered and author-year citations are simplified formats, not publication-certified styles.
@@ -81,3 +81,20 @@ Run `python -m pytest` from the repository root and `npm run build` inside front
 ### Limitations
 
 No OCR, exhaustive scholarly coverage, independent factual verification, or guarantee against prompt injection. DOI metadata is not proof of claim support. Model acceptance rates are not accuracy measurements. Review all claims, source identities, citations and candidate disagreements before publication. Synthetic benchmarks require independent human scoring.
+
+### Real-paper benchmark (Phase 2)
+
+Configure Ollama or another live provider and run `python -m benchmarks.real_world`,
+or start the **Real-paper research benchmark** GitHub workflow. It runs a live
+title search and an exact DataCite DOI lookup, obtains the arXiv PDF for
+*Attention Is All You Need* (10.48550/arxiv.1706.03762), and extracts a
+page-located passage with its source URL and SHA-256. It then exercises synthesis
+and auditing on the real passage, a clearly marked appended prompt-injection
+variant, and a missing-information objective. A narrow, independently authored
+rule-based rubric gates each output; actual claims and provenance are retained
+in the JSON artifact. Retrieval failures and rubric failures exit nonzero.
+The DOI is unversioned; the recorded PDF hash identifies the retrieved bytes.
+The benchmark requires network access and a live model. Its three related cases
+are not a representative evaluation of papers, disciplines, attacks or citation
+quality. Rule matching is not a substitute for independent human assessment.
+The existing synthetic reliability workflow is unchanged.

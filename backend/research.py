@@ -10,7 +10,7 @@ def event(stage, message, **extra):
             "timestamp": datetime.now(timezone.utc).isoformat(), **extra}
 
 def normalize_doi(value):
-    return re.sub(r"^https?://(?:dx\\.)?doi\\.org/", "", value.strip(), flags=re.I).lower()
+    return re.sub(r"^https?://(?:dx\.)?doi\.org/", "", value.strip(), flags=re.I).lower()
 
 def record(item):
     doi = normalize_doi(item.get("DOI", ""))
@@ -19,6 +19,34 @@ def record(item):
             "authors": [" ".join(filter(None, [a.get("given"), a.get("family")])) for a in item.get("author", [])],
             "year": date[0] if date else None, "url": "https://doi.org/" + doi,
             "source": "Crossref", "evidence_level": "metadata_only"}
+
+def verify_doi(doi, client):
+    """Resolve metadata against the appropriate registry, never trust discovery hits."""
+    doi = normalize_doi(doi)
+    if not re.fullmatch(r"10\.\d{4,9}/[^\s?#]{1,250}", doi):
+        raise ValueError("Invalid DOI")
+    from urllib.parse import quote
+    encoded = quote(doi, safe="/")
+    if doi.startswith("10.48550/arxiv."):
+        response = client.get("https://api.datacite.org/dois/" + encoded)
+        response.raise_for_status()
+        item = response.json()["data"]["attributes"]
+        paper = {
+            "doi": normalize_doi(item["doi"]),
+            "title": item["titles"][0]["title"],
+            "authors": [a.get("name", "") for a in item.get("creators", [])],
+            "year": item.get("publicationYear"),
+            "url": "https://doi.org/" + doi,
+            "source": "DataCite",
+            "evidence_level": "metadata_only",
+        }
+    else:
+        response = client.get(BASE + "/works/" + encoded)
+        response.raise_for_status()
+        paper = record(response.json()["message"])
+    if paper["doi"] != doi or not paper["title"]:
+        raise ValueError("Metadata mismatch")
+    return paper
 
 from collections import Counter
 import os
@@ -57,6 +85,17 @@ def discover(manuscript, objective, limit=10, client=None):
     own = client is None
     client = client or httpx.Client(timeout=20, headers={"User-Agent": "AgentStudioResearch/0.2"})
     try:
+        direct = normalize_doi(objective)
+        if re.fullmatch(r"10\.\d{4,9}/[^\s?#]{1,250}", direct):
+            yield event("verify", "Checking explicitly requested DOI", doi=direct)
+            try:
+                paper = verify_doi(direct, client)
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
+                yield event("error", "DOI metadata verification failed", doi=direct)
+                return
+            yield event("paper", "DOI metadata retrieved", paper=paper)
+            yield event("complete", "Discovery finished; claim support is not verified", count=1)
+            return
         candidates = {}
         successes = 0
         for query in queries:
@@ -69,7 +108,7 @@ def discover(manuscript, objective, limit=10, client=None):
                     if doi:
                         candidates.setdefault(doi, item)
                 successes += 1
-            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
                 yield event("warning", "Crossref query failed", query=query)
             if os.getenv("OPENALEX_API_KEY"):
                 yield event("search", "Searching OpenAlex", query=query)
@@ -81,7 +120,7 @@ def discover(manuscript, objective, limit=10, client=None):
                         if doi:
                             candidates.setdefault(doi, {"title":[item.get("display_name") or ""]})
                     successes += 1
-                except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
                     yield event("warning", "OpenAlex query failed", query=query)
         if not successes:
             yield event("error", "Scholarly search failed; no results fabricated")
@@ -100,13 +139,9 @@ def discover(manuscript, objective, limit=10, client=None):
                 break
             yield event("verify", "Checking DOI metadata", doi=doi)
             try:
-                check = client.get(BASE + "/works/" + doi)
-                check.raise_for_status()
-                paper = record(check.json()["message"])
-                if paper["doi"] != doi or not paper["title"]:
-                    raise ValueError("Metadata mismatch")
+                paper = verify_doi(doi, client)
                 paper["lexical_score"] = round(score({"title":[paper["title"]]}), 3)
-            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
                 yield event("warning", "DOI metadata verification failed", doi=doi)
                 continue
             count += 1

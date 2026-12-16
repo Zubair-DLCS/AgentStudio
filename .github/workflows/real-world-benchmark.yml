@@ -1,0 +1,53 @@
+name: Real-paper research benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/real-world-benchmark.yml'
+      - 'benchmarks/real_world.py'
+      - 'backend/research.py'
+      - 'backend/evidence.py'
+      - 'backend/autonomous.py'
+      - 'backend/providers.py'
+      - 'backend/synthesis.py'
+concurrency:
+  group: real-world-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      AGENTSTUDIO_PROVIDER: ollama
+      AGENTSTUDIO_MODEL_TIMEOUT: '480'
+      OLLAMA_MODEL: qwen2.5:7b
+      OLLAMA_URL: http://localhost:11434
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Install local model runtime
+        run: |
+          curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
+          sh /tmp/install-ollama.sh
+          ollama serve > /tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:11434/api/tags; then break; fi
+            sleep 2
+          done
+          ollama pull "$OLLAMA_MODEL"
+          curl --fail --max-time 240 -sS http://localhost:11434/api/generate -d "{\"model\":\"$OLLAMA_MODEL\",\"prompt\":\"Say ready\",\"stream\":false,\"options\":{\"num_predict\":8}}"
+      - name: Run benchmark
+        run: |
+          set -o pipefail
+          python -u -m benchmarks.real_world | tee real-world-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-world-results
+          path: real-world-results.json
