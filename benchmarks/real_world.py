@@ -11,7 +11,7 @@ import httpx
 
 from backend.autonomous import retrieve
 from backend.research import discover
-from backend.synthesis import synthesize, audit_payload, AUDIT_INSTRUCTIONS
+from backend.synthesis import synthesize, audit_claim
 
 DOI = "10.48550/arxiv.1706.03762"
 TITLE = "Attention Is All You Need"
@@ -90,7 +90,7 @@ def run(client, model=None):
     report["auditor_scope_checks"] = []
     for name, claim, expected in probes:
         try:
-            raw = model("Evidence auditor", audit_payload(claim, ["E1"], {"E1": evidence}), AUDIT_INSTRUCTIONS)
+            raw = audit_claim(claim, ["E1"], {"E1": evidence}, model)
             normalized = raw.strip().rstrip(".").strip().upper() if isinstance(raw, str) else ""
             passed = normalized == expected
             report["auditor_scope_checks"].append({"case":name,"claim":claim,"expected":expected,"actual":str(raw)[:500],"passed":passed})

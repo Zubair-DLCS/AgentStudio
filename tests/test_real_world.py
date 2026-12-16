@@ -46,9 +46,12 @@ def test_with_mock_network_and_pdf():
         return httpx.Response(200,content=pdf.getvalue())
     def model(label, incoming, instructions):
         if label == "Evidence auditor":
-            claim = json.loads(incoming)["claim"]
+            payload = json.loads(incoming)
+            claim = payload["claim"]
             assert "entire study" in instructions
-            if "never measured" in claim or "does not report a BLEU score" in claim:
+            if "requested_information" in payload:
+                return "REPORTED" if "BLEU" in payload["requested_information"] else "NOT_REPORTED"
+            if "never measured" in claim:
                 return "UNSUPPORTED"
             return "SUPPORTED"
         claim = "The model achieved 28.4 BLEU on English-to-German translation."
