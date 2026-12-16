@@ -72,5 +72,17 @@ def test_auditor_retries_malformed_and_checks_training_scope():
     assert audit_claim("Accuracy was 99%.", ["E1"], sources, lambda *a: next(responses)) == "UNSUPPORTED"
     responses = iter(["SUPPORTED", "UNSUPPORTED"])
     assert audit_claim("The model was trained with demonstrations.", ["E1"], sources, lambda *a: next(responses)) == "UNSUPPORTED"
-    responses = iter(["SUPPORTED", "SUPPORTED"])
+    responses = iter(["SUPPORTED", "The model was trained with demonstrations.", "SUPPORTED"])
     assert audit_claim("The model was trained with demonstrations.", ["E1"], {"E1":{"passage":"The model was trained with demonstrations."}}, lambda *a: next(responses)) == "SUPPORTED"
+
+
+def test_training_evidence_requires_verbatim_affirmative_span():
+    from backend.synthesis import audit_claim
+    claim = "The model was trained with demonstrations."
+    passage = "The model was evaluated with demonstrations without gradient updates."
+    for quote in (claim, passage, "NONE"):
+        responses = iter(["SUPPORTED", quote])
+        assert audit_claim(claim, ["E1"], {"E1":{"passage":passage}}, lambda *a: next(responses)) == "UNSUPPORTED"
+    passage = "The model was not trained with demonstrations."
+    responses = iter(["SUPPORTED", passage])
+    assert audit_claim(claim, ["E1"], {"E1":{"passage":passage}}, lambda *a: next(responses)) == "UNSUPPORTED"
