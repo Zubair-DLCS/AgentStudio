@@ -105,7 +105,7 @@ def audit_claim(claim, ids, sources, model):
         if not isinstance(raw, str) or raw.strip().rstrip(".").upper() not in ("SUPPORTED", "UNSUPPORTED"):
             raw = model("Evidence auditor", payload, AUDIT_INSTRUCTIONS + " Output one word only. No explanation, punctuation or reasoning.")
         # Training claims require a separate check of explicit training evidence.
-        if supported_verdict(raw) and re.search(r"\btrain(?:s|ed|ing)?\b", claim, re.I):
+        if supported_verdict(raw) and re.search(r"\b(?:train(?:s|ed)|(?:is|are|was|were|been|being)\s+training)\b", claim, re.I):
             # Require a verbatim affirmative training span before entailment.
             # A quote is not itself proof; the second model call checks scope.
             quote = model("Training evidence extractor", payload,
@@ -132,6 +132,12 @@ def audit_claim(claim, ids, sources, model):
         return raw
     payload = json.dumps({"claim":claim, "requested_information":target,
                           "passages":[{"id":i,"text":safe[i]["passage"]} for i in ids]}, ensure_ascii=False)
+    # A literal mention of the requested term warrants conservative abstention.
+    # Strip articles only; retain multiword scope to avoid conflating unrelated metrics.
+    term = re.sub(r"^(?:a|an|the)\s+", "", target, flags=re.I)
+    term = re.sub(r"\s+(?:score|value|result|measurement)$", "", term, flags=re.I)
+    if term and any(re.search(r"\b" + re.escape(term) + r"\b", source["passage"], re.I) for source in safe.values()):
+        return "UNSUPPORTED"
     raw = model("Evidence auditor", payload, ABSENCE_INSTRUCTIONS)
     # Only the explicit absence verdict supports a scoped absence claim.
     return "SUPPORTED" if isinstance(raw, str) and raw.strip().upper() == "NOT_REPORTED" else "UNSUPPORTED"

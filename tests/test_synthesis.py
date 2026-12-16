@@ -86,3 +86,21 @@ def test_training_evidence_requires_verbatim_affirmative_span():
     passage = "The model was not trained with demonstrations."
     responses = iter(["SUPPORTED", passage])
     assert audit_claim(claim, ["E1"], {"E1":{"passage":passage}}, lambda *a: next(responses)) == "UNSUPPORTED"
+
+
+def test_training_size_correlation_is_not_training_procedure():
+    from backend.synthesis import audit_claim
+    sources = {"E1":{"passage":"Training size and accuracy were correlated."}}
+    calls = []
+    def model(*args):
+        calls.append(args)
+        return "SUPPORTED"
+    assert audit_claim("There is a correlation between training size and accuracy.", ["E1"], sources, model) == "SUPPORTED"
+    assert len(calls) == 1
+
+
+def test_explicit_metric_mention_blocks_false_absence_even_if_model_errs():
+    from backend.synthesis import audit_claim
+    sources = {"E1":{"passage":"The measured F1 score was 0.82."}}
+    assert audit_claim("The supplied passage does not report an F1 score.", ["E1"], sources, lambda *a: "NOT_REPORTED") == "UNSUPPORTED"
+    assert audit_claim("The supplied passage does not report latency.", ["E1"], sources, lambda *a: "NOT_REPORTED") == "SUPPORTED"
