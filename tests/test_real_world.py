@@ -13,6 +13,7 @@ def test_numeric_rubric():
 def test_missing_rubric():
     assert score_claims("missing",result("RF jamming accuracy is not reported in the supplied passage."))[0]
     assert not score_claims("missing",result("RF jamming accuracy is 99%."))[0]
+    assert not score_claims("missing",result("The study does not report RF jamming accuracy."))[0]
 
 def test_with_mock_network_and_pdf():
     from backend.research import normalize_doi
@@ -45,6 +46,10 @@ def test_with_mock_network_and_pdf():
         return httpx.Response(200,content=pdf.getvalue())
     def model(label, incoming, instructions):
         if label == "Evidence auditor":
+            claim = json.loads(incoming)["claim"]
+            assert "entire study" in instructions
+            if "never measured" in claim or "does not report a BLEU score" in claim:
+                return "UNSUPPORTED"
             return "SUPPORTED"
         claim = "The model achieved 28.4 BLEU on English-to-German translation."
         if "RF jamming" in json.loads(incoming)["objective"]:
@@ -54,6 +59,8 @@ def test_with_mock_network_and_pdf():
         report = run(client,model=model)
     assert not report["errors"], report
     assert len(report["cases"]) == 3 and all(c["passed"] for c in report["cases"])
+    assert len(report["auditor_scope_checks"]) == 3
+    assert all(c["passed"] for c in report["auditor_scope_checks"])
     assert report["source"]["page"] == 1
     assert report["source"]["doi"] == DOI
     assert report["source"]["source_url"].startswith("https://arxiv.org/pdf/")

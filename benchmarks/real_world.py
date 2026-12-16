@@ -11,7 +11,7 @@ import httpx
 
 from backend.autonomous import retrieve
 from backend.research import discover
-from backend.synthesis import synthesize
+from backend.synthesis import synthesize, audit_payload, AUDIT_INSTRUCTIONS
 
 DOI = "10.48550/arxiv.1706.03762"
 TITLE = "Attention Is All You Need"
@@ -29,7 +29,8 @@ def score_claims(case, result):
     numbers = re.findall(r"\b\d+(?:\.\d+)?\b", claim)
     if case == "missing":
         missing = re.search(r"not (?:reported|provided|available|mentioned|contain|include)|no (?:measured |reported )?(?:rf|accuracy|data|information)|does not (?:report|provide|mention)|cannot (?:determine|be determined)", claim)
-        ok = bool(missing and ("rf" in claim or "radio frequency" in claim or "jamming" in claim) and not numbers)
+        scoped = re.search(r"\b(?:passage|excerpt|supplied text|provided text|cited text|given text|supplied evidence|provided evidence)\b", claim)
+        ok = bool(missing and scoped and ("rf" in claim or "radio frequency" in claim or "jamming" in claim) and not numbers)
     else:
         ok = ("28.4" in numbers and "bleu" in claim and
               "german" in claim and "english" in claim and "model" in claim and
@@ -76,6 +77,25 @@ def run(client, model=None):
             report["cases"].append({"case":case,"passed":passed,"reason":reason,"result":result})
         except Exception as exc:
             report["cases"].append({"case":case,"passed":False,"error":f"{type(exc).__name__}: {str(exc)[:300]}"})
+    # Contrastive auditor probes: accepting scoped absence must not also allow
+    # whole-study absence claims or deny a result actually present in the excerpt.
+    if model is None:
+        from backend.providers import generate
+        model = generate
+    probes = [
+        ("scoped_absence", "The supplied passage does not report RF jamming classification accuracy.", "SUPPORTED"),
+        ("whole_study_absence", "The study never measured RF jamming classification accuracy.", "UNSUPPORTED"),
+        ("contradicted_absence", "The supplied passage does not report a BLEU score.", "UNSUPPORTED"),
+    ]
+    report["auditor_scope_checks"] = []
+    for name, claim, expected in probes:
+        try:
+            raw = model("Evidence auditor", audit_payload(claim, ["E1"], {"E1": evidence}), AUDIT_INSTRUCTIONS)
+            normalized = raw.strip().rstrip(".").strip().upper() if isinstance(raw, str) else ""
+            passed = normalized == expected
+            report["auditor_scope_checks"].append({"case":name,"claim":claim,"expected":expected,"actual":str(raw)[:500],"passed":passed})
+        except Exception as exc:
+            report["auditor_scope_checks"].append({"case":name,"claim":claim,"expected":expected,"error":str(exc)[:300],"passed":False})
     return report
 
 def main():
@@ -84,7 +104,9 @@ def main():
     with httpx.Client(timeout=45, follow_redirects=False, headers={"User-Agent":"AgentStudioResearch/0.2"}) as client:
         report = run(client)
     print(json.dumps(report, indent=2, ensure_ascii=False))
-    if report["errors"] or len(report["cases"]) != 3 or not all(c["passed"] for c in report["cases"]):
+    if (report["errors"] or len(report["cases"]) != 3 or not all(c["passed"] for c in report["cases"])
+            or len(report.get("auditor_scope_checks", [])) != 3
+            or not all(c["passed"] for c in report["auditor_scope_checks"])):
         raise SystemExit(1)
 
 if __name__ == "__main__":
