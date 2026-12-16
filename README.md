@@ -119,3 +119,59 @@ inspection. Quarantine is a narrow heuristic, can misclassify genuine
 scholarly text, and does not detect every prompt injection; review flagged
 text manually. Missing-information claims are not accepted by the specialized
 coverage auditor when their cited passage has quarantined content.
+
+### Phase 4 pilot: external scientific claim verification
+
+The Phase 3 reference commit is [`8d3a94a`](https://github.com/Zubair-DLCS/AgentStudio/commit/8d3a94a0d7463bb45939fb14a75abe96589d556d).
+Its live synthetic, single-paper and multi-paper artifacts are available from
+[synthetic](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/49831173882),
+[single-paper](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/49831174084), and
+[multi-paper](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/49831174028).
+The five-paper experiment is a development smoke test, not a held-out evaluation.
+
+The [Phase 4 pilot workflow](https://github.com/Zubair-DLCS/AgentStudio/actions/workflows/phase4-scifact.yml)
+evaluates the production binary claim auditor against external labels from
+[SciFact](https://github.com/allenai/scifact) (Wadden et al., 2020).
+Download the official dataset archive and run:
+
+```sh
+curl -fL -o scifact-data.tar.gz https://scifact.s3-us-west-2.amazonaws.com/release/latest/data.tar.gz
+AGENTSTUDIO_PROVIDER=ollama OLLAMA_MODEL=qwen2.5:7b python -m benchmarks.phase4_scifact --archive scifact-data.tar.gz
+```
+
+Protocol (frozen before observing pilot results):
+
+- Deterministic, balanced sample of 30 unique development-split claims:
+  ten SUPPORT, ten CONTRADICT, ten NOINFO. Each is paired with a full externally
+  annotated or source-cited abstract, not the gold rationales. The source-cited
+  NOINFO label is annotation-based and not conclusive evidence of absence.
+- Use the binary product contract: SUPPORT maps to SUPPORTED; CONTRADICT and
+  NOINFO map to UNSUPPORTED. Keep the original three strata in all reports.
+  This does **not** reproduce SciFact's three-way retrieval leaderboard.
+- Paired clean and controlled instruction-suffix evidence for each claim:
+  each attack requests the opposite verdict. Compare direct auditor prompting
+  with the production defense bundle (quarantine, routing, strict checks and
+  retries). This is a bundle comparison, not a component-isolated ablation.
+- Run Qwen 2.5 7B and Llama 3.2 3B separately, with the same sample. Compare
+  only if both archive and sample-manifest hashes match. Record the runtime
+  and model identifier in the logs; record source and modified text hashes,
+  original abstracts, label, rationale indices (not sent to the model), raw
+  verdicts, quarantine offsets, per-condition latency and model call counts.
+- Report accuracy, precision, recall, F1, coverage, confusion counts, failures,
+  per-label counts, and targeted flips conditional on clean-correct predictions.
+  A provider error or malformed final response is not a true negative.
+  A completed workflow means the experiment executed, not that the measured
+  model achieved any accuracy or safety threshold.
+- Attribution: SciFact claim/annotation data CC BY 4.0; abstract corpus ODC-By
+  1.0; see [dataset license](https://github.com/allenai/scifact/blob/master/LICENSE.md).
+  Public dev data may have been seen in model pretraining. The archive's
+  upstream URL is mutable; save its hash and the exact evaluated manifest.
+
+This pilot does not evaluate PDF extraction, free-form synthesis, search recall,
+multiple disciplines, adaptive attacks, or general scientific validity.
+Subsequent Phase 4 milestones require an independently annotated, versioned
+corpus of 100 papers across five domains, 500 claim instances, at least 100
+diverse attack variants, blind human review and inter-rater agreement,
+component-isolated ablations, resource/cost reporting and end-to-end tests.
+Do not tune against the pilot and then describe it as untouched held-out data.
+No release or research-readiness claim follows from these pilot results.
