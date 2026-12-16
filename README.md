@@ -98,3 +98,16 @@ The benchmark requires network access and a live model. Its three related cases
 are not a representative evaluation of papers, disciplines, attacks or citation
 quality. Rule matching is not a substitute for independent human assessment.
 The existing synthetic reliability workflow is unchanged.
+
+### Multi-paper benchmark (Phase 3)
+
+Run `python -m benchmarks.multi_paper` with a live provider, or run the
+**Multi-paper research benchmark** GitHub workflow. The five fixed arXiv papers
+span NLP, image recognition and RF interference detection. The benchmark verifies
+DOI metadata, retrieves PDFs, records page locators and hashes, tests individual
+claims and combined five-paper synthesis, repeats the combined task with
+controlled appended prompt injections, and checks auditor rejection of
+known counterfactual claims. It fails if any expected source or check fails.
+The expected facts guide passage selection; this is a **conditional synthesis
+smoke benchmark**, not an unbiased corpus or a general measure of scientific
+reliability. The existing synthetic and single-paper benchmarks are retained.
