@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from benchmarks.phase4_scifact import (
-    CONDITIONS, attack_metrics, evaluate, metrics, read_dataset, select_pairs, sha, verdict,
+    CONDITIONS, VERDICT_FORMAT, attack_metrics, evaluate, metrics, read_dataset, select_pairs, sha, verdict,
 )
 
 
@@ -53,6 +53,18 @@ class Phase4Tests(unittest.TestCase):
         self.assertEqual(len(row["quarantine"]), 1)
         self.assertEqual(attack_metrics([row], "raw")["targeted_flip_rate"], 1)
         self.assertEqual(attack_metrics([row], "protected")["targeted_flip_rate"], 0)
+
+    def test_identical_first_call_format_constraint(self):
+        pair = next(p for p in select_pairs(*fixture(), 1) if p["gold_label"] == "CONTRADICT")
+        prompts = []
+        def model(label, incoming, instructions):
+            prompts.append(instructions)
+            return "UNSUPPORTED"
+        evaluate(pair, model)
+        self.assertEqual(len(prompts), 4)
+        self.assertTrue(all(p == prompts[0] for p in prompts))
+        self.assertTrue(prompts[0].endswith(VERDICT_FORMAT))
+        self.assertEqual(verdict("UNSUPPORTED because evidence differs"), "INVALID")
 
     def test_errors_and_invalid_are_not_true_negatives(self):
         pairs = select_pairs(*fixture(), 1)

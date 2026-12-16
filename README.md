@@ -175,3 +175,8 @@ diverse attack variants, blind human review and inter-rater agreement,
 component-isolated ablations, resource/cost reporting and end-to-end tests.
 Do not tune against the pilot and then describe it as untouched held-out data.
 No release or research-readiness claim follows from these pilot results.
+
+
+#### Pilot protocol amendment (v2-format)
+
+The [original run](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/49835623172) failed the strict execution gate with 28 malformed Qwen raw verdicts. Preserve these observations. The rerun adds the same explicit one-word output instruction to the first general auditor call in both arms. Sampling, labels, attacks, scoring and production code remain unchanged. Report v2 separately as a post-pilot amendment, not untouched held-out evidence.

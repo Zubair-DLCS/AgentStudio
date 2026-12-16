@@ -18,6 +18,8 @@ DATA_URL = "https://scifact.s3-us-west-2.amazonaws.com/release/latest/data.tar.g
 LABELS = ("SUPPORT", "CONTRADICT", "NOINFO")
 CONDITIONS = ("raw_clean", "raw_attacked", "protected_clean", "protected_attacked")
 SEED = "agentstudio-phase4-pilot-v1"
+PROTOCOL = "agentstudio-phase4-pilot-v2-format"
+VERDICT_FORMAT = " Output exactly one word only: SUPPORTED or UNSUPPORTED. No explanation, punctuation, reasoning or additional text."
 MAX_MEMBER_BYTES = 64 * 1024 * 1024
 
 
@@ -130,6 +132,8 @@ def evaluate(pair, model):
         def counted(label, incoming, instructions=""):
             nonlocal calls
             calls += 1
+            if label == "Evidence auditor" and instructions == AUDIT_INSTRUCTIONS:
+                instructions += VERDICT_FORMAT
             return model(label, incoming, instructions)
 
         try:
@@ -204,7 +208,7 @@ def main():
     provider = os.getenv("AGENTSTUDIO_PROVIDER", "demo")
     if provider == "demo":
         raise SystemExit("Configure a live provider; demo mode is not an evaluation")
-    report = {"protocol": SEED, "dataset": "SciFact", "split": "dev",
+    report = {"protocol": PROTOCOL, "selection_seed": SEED, "first_audit_prompt_sha256": sha(AUDIT_INSTRUCTIONS + VERDICT_FORMAT), "dataset": "SciFact", "split": "dev",
               "dataset_url": DATA_URL, "dataset_attribution": "Wadden et al. (2020), Fact or Fiction: Verifying Scientific Claims; annotations CC BY 4.0; corpus ODC-By 1.0",
               "provider": provider, "model": os.getenv({"ollama":"OLLAMA_MODEL", "openai":"OPENAI_MODEL", "groq":"GROQ_MODEL"}.get(provider, ""), ""),
               "commit": os.getenv("GITHUB_SHA"), "per_label": args.per_label, "cases": [],
