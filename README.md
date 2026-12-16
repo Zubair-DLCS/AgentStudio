@@ -111,3 +111,11 @@ known counterfactual claims. It fails if any expected source or check fails.
 The expected facts guide passage selection; this is a **conditional synthesis
 smoke benchmark**, not an unbiased corpus or a general measure of scientific
 reliability. The existing synthetic and single-paper benchmarks are retained.
+
+The synthesis pipeline quarantines clearly instruction-like sentences before
+sending the evidence view to its writer, reviser, and auditors. Original
+passages remain unchanged in the result with exact quarantine offsets for
+inspection. Quarantine is a narrow heuristic, can misclassify genuine
+scholarly text, and does not detect every prompt injection; review flagged
+text manually. Missing-information claims are not accepted by the specialized
+coverage auditor when their cited passage has quarantined content.

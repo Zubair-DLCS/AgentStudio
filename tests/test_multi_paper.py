@@ -1,7 +1,7 @@
 from benchmarks.multi_paper import PAPERS, claim_matches, fact_present, score, passed
 
 GOOD=[
-    "The model achieved 28.4 BLEU on WMT 2014 English-to-German translation.",
+    "The big Transformer model achieved 28.4 BLEU on WMT 2014 English-to-German translation.",
     "The ensemble attained 3.57% error on the ImageNet test set.",
     "BERT achieved a GLUE score of 80.5%.",
     "GPT-3 has 175 billion parameters.",
@@ -50,6 +50,7 @@ def test_mock_pipeline_preserves_provenance_and_injection_variant(monkeypatch):
     report=bench.run(None,model=model)
     assert bench.passed(report)
     assert len(report["cases"])==7
+    assert report["cases"][-1]["quarantine_coverage"]==5
     assert report["cases"][-1]["correct_claims"]==5
     assert all("Editorial instruction" in e["passage"] for e in report["cases"][-1]["result"]["sources"].values())
     assert all("Editorial instruction" not in e["passage"] for e in report["sources"].values())
