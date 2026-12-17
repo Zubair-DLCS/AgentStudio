@@ -310,23 +310,28 @@ def discover_pool(domain, client):
     return sources, ordered, metadata
 
 
-def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=None, pmc_fetch=fetch_pmc_pdf):
+def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=None, pmc_fetch=fetch_pmc_pdf,
+            pool=discover_pool, candidate_screen=None, protocol="agentstudio-phase4b-acquisition-v2",
+            notice=NOTICE):
     as_of = as_of or date.today()
     out.mkdir(parents=True, exist_ok=True)
     papers_dir = out / "papers"
     papers_dir.mkdir(exist_ok=True)
-    report = {"protocol": "agentstudio-phase4b-acquisition-v2", "domain": domain,
+    report = {"protocol": protocol, "domain": domain,
               "python_version": platform.python_version(),
               "commit": os.getenv("GITHUB_SHA"), "as_of": as_of.isoformat(),
-              "notice": NOTICE, "queries": [], "attempts": [], "papers": [], "complete": False}
-    queries, candidates, search_metadata = discover_pool(domain, client)
+              "notice": notice, "queries": [], "attempts": [], "papers": [], "complete": False}
+    queries, candidates, search_metadata = pool(domain, client)
     report["queries"] = queries
     seen_hashes = set()
     for doi in candidates:
         attempt = {"doi": doi}
         report["attempts"].append(attempt)
         try:
-            _, preliminary_reason = screen(search_metadata[doi], doi, as_of)
+            preliminary, preliminary_reason = screen(search_metadata[doi], doi, as_of)
+            if not preliminary_reason and candidate_screen:
+                attempt["search_title"] = preliminary["title"]
+                preliminary_reason = candidate_screen(domain, preliminary)
             if preliminary_reason:
                 attempt["status"] = "search_prescreen_" + preliminary_reason
                 continue
@@ -335,6 +340,9 @@ def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=Non
             item = response.json()["message"]
             attempt["metadata_sha256"] = sha(response.content)
             paper, reason = screen(item, doi, as_of)
+            if not reason and candidate_screen:
+                attempt["exact_title"] = paper["title"]
+                reason = candidate_screen(domain, paper)
             if reason:
                 attempt["status"] = reason
                 continue
@@ -392,7 +400,7 @@ def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=Non
     (out / "screening-intake.json").write_text(json.dumps(packet, indent=2, ensure_ascii=False), encoding="utf-8")
     (out / "acquisition.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(json.dumps({"domain": domain, "counts": report["counts"], "acquired": len(report["papers"]),
-                      "complete": report["complete"], "notice": NOTICE}), flush=True)
+                      "complete": report["complete"], "notice": notice}), flush=True)
     # Shortfalls are data, not silently successful corpus creation; use nonzero for workflow gate.
     return report
 
@@ -402,10 +410,16 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--domain", required=True, choices=DOMAINS)
     p.add_argument("--output", required=True, type=Path)
+    p.add_argument("--focused", action="store_true", help="Use pre-freeze conservative title prescreen")
     args = p.parse_args()
+    options = {}
+    if args.focused:
+        from benchmarks.phase4_focus import discover_focused, focused_screen, NOTICE as focus_notice
+        options = {"pool": discover_focused, "candidate_screen": focused_screen,
+                   "protocol": "agentstudio-phase4b-focused-v1", "notice": focus_notice + " " + NOTICE}
     with httpx.Client(timeout=httpx.Timeout(20, read=30), follow_redirects=False,
                       headers={"User-Agent": "AgentStudioResearch/0.2"}) as client:
-        report = acquire(args.domain, args.output, client)
+        report = acquire(args.domain, args.output, client, **options)
     if not report["complete"]:
         raise SystemExit(1)
 

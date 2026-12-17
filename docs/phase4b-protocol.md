@@ -202,3 +202,30 @@ biomedical-skewed, so domain screening remains necessary.
 
 Official archive documentation: https://pmc.ncbi.nlm.nih.gov/tools/pmcaws/
 and https://pmc-oa-opendata.s3.amazonaws.com/README.txt.
+
+### Pre-freeze focused candidate supplement
+
+The v2 acquisition (run 50015912757) acquired 100 unique DOI/PDF candidates, but
+all were PLOS and several titles were off-topic. Independent local re-extraction
+matched 1,817/1,821 page hashes. Four pages (23–26) of DOI
+`10.1371/journal.pone.0339286` differed with identical pypdf 6.21.4 and Python
+3.12.16; the local result was stable under multiple Python hash seeds. The
+cause is not established. Preserve v2, exclude this DOI from the focused
+supplement before corpus freeze, and do not silently replace hashes.
+
+The focused supplement uses fixed narrower Crossref title queries, deterministic
+round-robin ordering over existing publisher routes, and explicit boundary-aware
+title terms. Titles with multiple domain matches or no target-domain match are
+excluded and the reason logged. Exact DOI metadata is re-screened after query
+screening. This is deliberately conservative, can exclude useful interdisciplinary
+work, and is not evidence of topic eligibility or publisher representativeness.
+The prior license, DOI, PDF-byte and original page-text requirements remain.
+
+Only after independent workflow verification can `phase4_review_intake` export
+page-text evidence with exact hashes and blank authoring forms. Domain reviewers
+must still screen the full paper and replace excluded candidates, then author
+claims with page and Unicode offsets. Independent human reviewers or exact
+external annotation records are required before freezing the manifest. The
+worksheet has no gold labels or model outcomes. Independently re-extract the
+downloaded artifacts outside the acquisition environment before freeze. No
+claim/model benchmark has been run by this intake process.

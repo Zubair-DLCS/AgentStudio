@@ -1,0 +1,65 @@
+name: Phase 4B focused candidate screening
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/phase4-focused.yml'
+      - 'benchmarks/phase4_focus.py'
+      - 'benchmarks/phase4_review_intake.py'
+permissions:
+  contents: read
+jobs:
+  acquire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        domain: [ai, cybersecurity, software_engineering, medicine, wireless_iot]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt 'pypdf==6.21.4'
+      - name: Acquire title-filtered candidate PDFs
+        run: |
+          set -o pipefail
+          mkdir -p acquisition
+          python -u -m benchmarks.phase4_acquire --focused --domain "${{ matrix.domain }}" --output acquisition | tee acquisition/acquisition-log.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase4-acquire-${{ matrix.domain }}
+          path: acquisition/
+          retention-days: 14
+  verify:
+    if: always()
+    needs: acquire
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt 'pypdf==6.21.4'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: phase4-acquire-*
+          path: acquired
+      - run: python -u -m benchmarks.phase4_acquisition_summary --focused --root acquired --output focused-summary.json
+      - run: python -u -m benchmarks.phase4_review_intake --root acquired --output review-intake
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase4-focused-summary
+          path: focused-summary.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: phase4-review-intake
+          path: review-intake/
+          retention-days: 14

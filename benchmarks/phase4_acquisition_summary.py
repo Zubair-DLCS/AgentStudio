@@ -9,7 +9,7 @@ from benchmarks.phase4_cross_domain import DOMAINS, sha
 from benchmarks.phase4_acquire import inspect_pdf, safe_url
 
 
-def summarize(root, inspect=inspect_pdf):
+def summarize(root, inspect=inspect_pdf, focused=False):
     root = Path(root)
     report = {"protocol": "agentstudio-phase4b-acquisition-summary-v1",
               "domains": {}, "errors": [], "duplicate_dois": [], "duplicate_pdf_hashes": [],
@@ -24,6 +24,8 @@ def summarize(root, inspect=inspect_pdf):
         data = json.loads(path.read_bytes())
         rows = data.get("papers", [])
         counts = Counter(a["status"] for a in data.get("attempts", []))
+        if focused and data.get("protocol") != "agentstudio-phase4b-focused-v1":
+            report["errors"].append({"domain": domain, "error": "Unexpected focused acquisition protocol"})
         summary = {"count": len(rows), "attempt_statuses": dict(counts), "verified_pdfs": 0,
                    "manifest_sha256": sha(path.read_bytes())}
         report["domains"][domain] = summary
@@ -32,6 +34,11 @@ def summarize(root, inspect=inspect_pdf):
         for p in rows:
             try:
                 pid = p["paper_id"]
+                if focused:
+                    from benchmarks.phase4_focus import focused_screen
+                    reason = focused_screen(domain, p)
+                    if reason:
+                        raise ValueError("Focused screen rejected: " + reason)
                 if not isinstance(pid, str) or pid != domain + "-" + sha(p["doi"])[:16] or p["domain"] != domain:
                     raise ValueError("Invalid paper identifier")
                 raw_path = directory / "papers" / (pid + ".pdf")
@@ -68,8 +75,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", required=True, type=Path)
     p.add_argument("--output", required=True, type=Path)
+    p.add_argument("--focused", action="store_true")
     args = p.parse_args()
-    report = summarize(args.root)
+    report = summarize(args.root, focused=args.focused)
     args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2), flush=True)
     if not report["complete"]:
