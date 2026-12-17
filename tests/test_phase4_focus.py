@@ -34,9 +34,10 @@ class FocusTests(unittest.TestCase):
             self.assertEqual(topical_matches(title), [domain])
             self.assertIsNone(focused_screen(domain, {"doi": "fixture", "title": title}))
         self.assertEqual(topical_matches("A priori and biotite"), [])
-        doi = next(iter(INTEGRITY_EXCLUSIONS))
-        self.assertEqual(focused_screen("software_engineering", {"doi": doi, "title": "Software reliability"}),
-                         INTEGRITY_EXCLUSIONS[doi])
+        for doi, reason in INTEGRITY_EXCLUSIONS.items():
+            for domain in DOMAINS:
+                self.assertEqual(focused_screen(domain, {"doi": doi, "title": "Software reliability"}),
+                                 reason)
 
     def test_title_pool_queries_dedup_and_prefix(self):
         class Client:
@@ -51,6 +52,33 @@ class FocusTests(unittest.TestCase):
         self.assertEqual(len(ordered), 4)
         self.assertEqual(set(ordered), set(metadata))
         self.assertTrue(all("sha256" in s for s in sources))
+
+    def test_software_pool_expands_discovery_not_acceptance(self):
+        called = []
+        class Client:
+            def get(self, url, params):
+                called.append(dict(params))
+                prefix = params["filter"].split(",")[0].split(":")[1]
+                return Response({"message": {"items": [item(prefix + "/fixture-123")]}})
+        sources, ordered, metadata = discover_focused("software_engineering", Client())
+        self.assertEqual(len(sources), 27)
+        self.assertEqual(len(ordered), 3)
+        self.assertEqual({q["query.title"] for q in called},
+                         {"software testing", "software defect prediction", "software engineering",
+                          "software reliability", "software development", "software quality",
+                          "software maintenance", "source code", "code smells"})
+        self.assertTrue(all(q["rows"] == 100 and
+                            ",type:journal-article,from-pub-date:2020-01-01,until-pub-date:2025-12-31"
+                            in q["filter"] for q in called))
+        for title in ["Software reliability modeling", "Code smells in open source projects",
+                      "Source code metrics for maintainability"]:
+            self.assertIsNone(focused_screen("software_engineering", {"doi": "fixture", "title": title}))
+        self.assertEqual(focused_screen("software_engineering",
+                         {"doi": "fixture", "title": "Machine learning for software testing"}),
+                         "ambiguous_cross_domain_title")
+        self.assertEqual(focused_screen("software_engineering",
+                         {"doi": "fixture", "title": "Software analysis of plant specimens"}),
+                         "title_missing_domain_terms")
 
     def test_exact_doi_title_rechecked_before_pdf_fetch(self):
         doi = "10.1371/journal.pone.0000001"

@@ -229,3 +229,29 @@ external annotation records are required before freezing the manifest. The
 worksheet has no gold labels or model outcomes. Independently re-extract the
 downloaded artifacts outside the acquisition environment before freeze. No
 claim/model benchmark has been run by this intake process.
+
+Focused run 50020109030 verified 96 unique candidate PDFs in its independent
+workflow job: 20 per domain except software engineering (16). The latter had
+64 acquisition failures, predominantly non-PDF publisher responses followed by
+unavailable exact licensed archive matches. The workflow correctly failed the
+100-paper gate. Six additional software-engineering title queries use existing
+accepted terms (reliability, development, quality, maintenance, source code,
+and code smells). This expands only the unfrozen discovery pool, not eligibility
+terms, licenses, sample targets, or hash checks. No other domain's queries
+change. A new deterministic ordering may choose different pre-freeze candidates;
+all require full-text human screening. Title-only screening is imperfect (e.g.,
+a randomized controlled trial about peer-review discussions is not necessarily
+medical research). Keep these limitations visible and do not equate a successful
+acquisition with scientific validity.
+
+Independent download of all six focused-run ZIP artifacts matched GitHub's
+SHA-256 digests. All 96 PDF-byte digests matched and all DOI and PDF hashes were
+unique. Local pypdf 6.21.4 extraction matched 1,996 of 2,000 page hashes, with
+four mismatched pages from three additional papers:
+`10.1371/journal.pone.0335367` (13),
+`10.1371/journal.pone.0333226` (11 and 13), and
+`10.1371/journal.pone.0335521` (6). These DOI candidates are excluded before
+freeze; retained historical bytes and recorded hashes are unmodified. This is
+an integrity exclusion, not a scientific outcome adjustment. The cause of
+cross-environment differences remains unresolved. Publisher imbalance persists
+(96/96 PLOS). There was no eligible frozen corpus and no gold annotation.

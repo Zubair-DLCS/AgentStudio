@@ -14,7 +14,11 @@ from benchmarks.phase4_cross_domain import rank, sha
 TITLE_QUERIES = {
     "ai": ("machine learning", "deep learning", "neural network"),
     "cybersecurity": ("intrusion detection", "malware detection", "cybersecurity"),
-    "software_engineering": ("software testing", "software defect prediction", "software engineering"),
+    "software_engineering": (
+        "software testing", "software defect prediction", "software engineering",
+        "software reliability", "software development", "software quality",
+        "software maintenance", "source code", "code smells",
+    ),
     "medicine": ("randomized controlled trial", "diagnostic accuracy", "clinical outcomes"),
     "wireless_iot": ("wireless sensor network", "wireless communication", "internet of things"),
 }
@@ -30,6 +34,11 @@ PATTERNS = {
 # This is a pre-freeze integrity exclusion, not an outcome-based selection.
 INTEGRITY_EXCLUSIONS = {
     "10.1371/journal.pone.0339286": "v2_cross_environment_page_hash_mismatch_pages_23_26",
+    # Focused run 50020109030: all PDF bytes verified, but independent
+    # pypdf 6.21.4 re-extraction differed for the following exact pages.
+    "10.1371/journal.pone.0335367": "focused_v1_cross_environment_page_hash_mismatch_page_13",
+    "10.1371/journal.pone.0333226": "focused_v1_cross_environment_page_hash_mismatch_pages_11_13",
+    "10.1371/journal.pone.0335521": "focused_v1_cross_environment_page_hash_mismatch_page_6",
 }
 NOTICE = ("Conservative title-only candidate prescreen; ambiguous cross-domain titles excluded. "
           "Independent full-text topic/quality review still required. Not a representative sample.")
