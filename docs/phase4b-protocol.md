@@ -168,3 +168,37 @@ python -m benchmarks.phase4_acquire --domain ai --output acquisition
 Source API/publisher policy references:
 - Crossref REST filters: https://www.crossref.org/documentation/retrieve-metadata/rest-api/rest-api-filters
 - PLOS licensing: https://journals.plos.org/plosone/s/licenses-and-copyright
+
+#### Acquisition v2 corrective amendment (before corpus freeze)
+
+Run [50013165372](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/50013165372)
+retained 34 unique PDF candidates (AI 7, cybersecurity 7, software engineering
+6, medicine 12, wireless/IoT 2). All six artifact ZIP digests and 34 PDF
+byte hashes were independently verified; the separate CI-hosted re-extractor
+matched all 34, but an independent local pypdf 6.21.4 re-extraction differed
+on page 5 of DOI 10.1371/journal.pone.0335419. That paper is not eligible for
+the freeze until the difference is resolved; retain both hashes in the audit
+record. No old offsets or hashes are overwritten. The original artifact
+records 299 non-PDF Springer responses, 200 PLOS license-text failures,
+two HTTP errors and one oversized PDF.
+
+The v2 correction expands the fixed publisher-query pool from 60 to 120
+records per prefix/domain before the independent sample is frozen, records
+the Python version and uses one canonical plain-text extraction per page.
+License recognition normalizes line wraps and formatting characters, checks
+an alternative PDF layout view when needed, rejects restrictions/conflicts,
+and does not alter the canonical evidence text or page hashes. The original
+publisher download failure remains in the attempt record. A failed/missing
+publisher route can be retried through the official PMC Cloud Service
+only when Europe PMC gives an exact DOI-to-PMCID match, versioned archive
+metadata explicitly identifies an open-access non-manuscript, non-retracted
+published article with the same permissive license and DOI, a unique exact
+version PDF object exists, and its MD5 matches the archive metadata. The
+PDF must still pass the ordinary identity, license-text and hash gates.
+No publisher access restrictions are bypassed. The acquisition uses a
+snapshot, not necessarily the latest PMC data; the source is NIH NLM NCBI
+PMC Article Datasets on AWS, without any endorsement. PMC coverage is
+biomedical-skewed, so domain screening remains necessary.
+
+Official archive documentation: https://pmc.ncbi.nlm.nih.gov/tools/pmcaws/
+and https://pmc-oa-opendata.s3.amazonaws.com/README.txt.

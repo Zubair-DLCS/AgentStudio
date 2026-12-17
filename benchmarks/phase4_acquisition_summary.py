@@ -2,10 +2,11 @@
 import argparse
 from collections import Counter
 import json
+import hashlib
 from pathlib import Path
 
 from benchmarks.phase4_cross_domain import DOMAINS, sha
-from benchmarks.phase4_acquire import inspect_pdf
+from benchmarks.phase4_acquire import inspect_pdf, safe_url
 
 
 def summarize(root, inspect=inspect_pdf):
@@ -39,6 +40,11 @@ def summarize(root, inspect=inspect_pdf):
                 raw = raw_path.read_bytes()
                 if sha(raw) != p["pdf_sha256"]:
                     raise ValueError("PDF hash mismatch")
+                if p.get("archive_provenance"):
+                    provenance = p["archive_provenance"]
+                    if (not safe_url(p["source_url"]) or not provenance.get("object_md5")
+                            or hashlib.md5(raw).hexdigest() != provenance["object_md5"]):
+                        raise ValueError("Archive provenance or object checksum mismatch")
                 extracted = inspect(raw, p)
                 if extracted["pages"] != p["pages"] or extracted["pypdf_version"] != p["pypdf_version"]:
                     raise ValueError("Page hash or extractor version mismatch")

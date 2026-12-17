@@ -6,12 +6,14 @@ discovery. It does not certify topical eligibility or supply independent gold.
 import argparse
 from collections import Counter
 from datetime import date
+import hashlib
+import platform
 import json
 import os
 from pathlib import Path
 import re
 import unicodedata
-from urllib.parse import urlsplit, urlencode, urljoin
+from urllib.parse import urlsplit, urlencode, urljoin, parse_qs
 
 from benchmarks.phase4_candidates import QUERIES
 from benchmarks.phase4_cross_domain import DOMAINS, MAX_PDF_BYTES, rank, sha
@@ -19,13 +21,13 @@ from benchmarks.phase4_cross_domain import DOMAINS, MAX_PDF_BYTES, rank, sha
 BASE = "https://api.crossref.org"
 PREFIXES = ("10.1371", "10.1186", "10.1007")
 HOSTS = frozenset(("journals.plos.org", "link.springer.com", "rdcu.be", "bmccentral.com",
-                   "static-content.springer-cdn.net", "media.springernature.com"))
+                   "static-content.springer-cdn.net", "media.springernature.com", "pmc-oa-opendata.s3.amazonaws.com"))
 # Only exact permissive version-of-record licenses (no TDM-only or NC licenses).
 LICENSE = re.compile(r"https?://creativecommons\.org/(?:licenses/by/4\.0|publicdomain/zero/1\.0)/?", re.I)
 RETRACTION = re.compile(r"\b(?:retract(?:ed|ion)|withdrawn|expression of concern)\b", re.I)
 NOTICE = ("Licensed PDF screening candidates only. Publisher metadata and first-page identity checks "
           "do not establish study quality, topical relevance, independent annotation or final corpus inclusion.")
-SEARCH_ROWS = 60
+SEARCH_ROWS = 120
 TARGET = 20
 
 
@@ -128,15 +130,128 @@ def fetch_pdf(client, url):
     raise ValueError("Too many redirects")
 
 
+PMC_BUCKET = "https://pmc-oa-opendata.s3.amazonaws.com"
+EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+
+
+def pmc_metadata_route(meta, pmcid, version, paper):
+    """Accept only a licensed non-manuscript, non-retracted exact DOI version.
+
+    PMC distributes versioned files via its current Cloud Service. No web-page
+    scraping or arbitrary external URL is used.
+    """
+    if (meta.get("pmcid") != pmcid or str(meta.get("version")) != str(version)
+            or normalized_doi(meta.get("doi")) != paper["doi"]
+            or meta.get("is_pmc_openaccess") != "yes" or meta.get("is_manuscript") != "no"
+            or meta.get("is_retracted") != "no" or meta.get("is_historical_ocr") != "no"):
+        return None
+    license_code = re.sub(r"[ _-]", "", str(meta.get("license_code", "")).upper())
+    expected = paper["license"]
+    if not (license_code in ("CCBY", "CCBY4.0") if "/licenses/by/" in expected
+            else license_code in ("CC0", "CC01.0")):
+        return None
+    raw = meta.get("pdf_url")
+    if not isinstance(raw, str):
+        return None
+    prefix = f"{pmcid}.{version}"
+    url = raw.replace("s3://pmc-oa-opendata/", PMC_BUCKET + "/", 1)
+    parts = urlsplit(url)
+    if not safe_url(url) or parts.hostname != "pmc-oa-opendata.s3.amazonaws.com":
+        return None
+    if parts.path != f"/{prefix}/{prefix}.pdf":
+        return None
+    query = parse_qs(parts.query, strict_parsing=True)
+    if set(query) != {"md5"} or len(query["md5"]) != 1 or not re.fullmatch(r"[0-9a-fA-F]{32}", query["md5"][0]):
+        return None
+    return url, query["md5"][0].lower()
+
+
+def fetch_pmc_pdf(client, paper, fetch=fetch_pdf):
+    # Only exact DOI matches from Europe PMC; archive files come from the official S3 dataset.
+    from xml.etree.ElementTree import fromstring
+    r = client.get(EUROPE_PMC, params={"query": 'DOI:"' + paper["doi"] + '" AND OPEN_ACCESS:Y',
+                                       "format": "json", "pageSize": 10})
+    r.raise_for_status()
+    pmcids = sorted({x["pmcid"] for x in r.json()["resultList"]["result"]
+                    if normalized_doi(x.get("doi")) == paper["doi"] and re.fullmatch(r"PMC[0-9]+", x.get("pmcid", ""))})
+    if len(pmcids) != 1:
+        raise ValueError("No unambiguous open-access PMC identity")
+    pmcid = pmcids[0]
+    r = client.get(PMC_BUCKET + "/", params={"list-type": "2", "prefix": pmcid + ".", "delimiter": "/"})
+    r.raise_for_status()
+    if len(r.content) > 100_000:
+        raise ValueError("PMC version listing too large")
+    if re.search(br"<!\s*(?:DOCTYPE|ENTITY)", r.content, re.I):
+        raise ValueError("Unexpected XML declaration in PMC listing")
+    root = fromstring(r.content)
+    if root.findtext("{*}IsTruncated") == "true":
+        raise ValueError("Truncated PMC version list")
+    versions = []
+    for node in root.findall("{*}CommonPrefixes/{*}Prefix"):
+        m = re.fullmatch(re.escape(pmcid) + r"\.([1-9][0-9]*)/", node.text or "")
+        if m:
+            versions.append(int(m.group(1)))
+    if not versions or len(set(versions)) > 10:
+        raise ValueError("Missing or excessive PMC version list")
+    eligible = []
+    for version in sorted(set(versions)):
+        prefix = f"{pmcid}.{version}"
+        mr = client.get(PMC_BUCKET + f"/metadata/{prefix}.json")
+        mr.raise_for_status()
+        if len(mr.content) > 200_000:
+            raise ValueError("PMC version metadata too large")
+        meta = mr.json()
+        route = pmc_metadata_route(meta, pmcid, version, paper)
+        if route:
+            eligible.append((version, route, sha(mr.content)))
+    if len(eligible) != 1:
+        raise ValueError("No unambiguous licensed PMC published version PDF")
+    version, (url, md5), digest = eligible[0]
+    data, actual_url = fetch(client, url)
+    if actual_url != url:
+        raise ValueError("PMC PDF redirected away from exact version")
+    if hashlib.md5(data).hexdigest() != md5:
+        raise ValueError("PMC object checksum mismatch")
+    return data, actual_url, {"pmcid": pmcid, "version": version, "metadata_sha256": digest,
+                             "object_md5": md5, "attribution": "NIH NLM NCBI PMC Article Datasets (AWS)",
+                             "note": "Acquisition snapshot, not necessarily current archive version; no endorsement."}
+
+
+def normalized_license_text(text):
+    # Layout extraction may insert line wraps, soft hyphens or invisible formatting
+    # characters. Normalize only known layout artifacts; never replace license meaning.
+    text = unicodedata.normalize("NFKC", text)
+    text = re.sub(r"(?<=\w)[-\u00ad][ \t]*\n[ \t]*(?=\w)", "", text)
+    text = "".join(ch for ch in text if unicodedata.category(ch) not in {"Cf"} and (ch.isspace() or unicodedata.category(ch) != "Cc"))
+    return re.sub(r"\s+", " ", text).casefold()
+
+
+def license_evidence(text, expected):
+    word = normalized_license_text(text)
+    compact = re.sub(r"\s+", "", word)
+    restrictive = bool(re.search(r"creativecommons\.org/licenses/(?:by-nc|by-nd|by-sa)", compact)
+                       or re.search(r"\bcc\s*by[- ]*(?:nc|nd|sa)\b", word)
+                       or re.search(r"creative commons attribution[- ]*(?:non[- ]?commercial|no[- ]?derivatives|share[- ]?alike)", word)
+                       or re.search(r"creative commons attribution.{0,80}(?:non[- ]?commercial use only|for non[- ]?commercial use)", word))
+    by = bool(re.search(r"creative commons attribution (?:4\.0(?: international)?|license|licence)", word)
+              or "creativecommons.org/licenses/by/4.0" in compact
+              or re.search(r"\bcc\s+by\s+4\.0\b", word))
+    cc0 = bool("creativecommons.org/publicdomain/zero/1.0" in compact or re.search(r"\bcc0\s*(?:1\.0)?\b", word))
+    matched = by if "/licenses/by/" in expected else cc0
+    opposite = cc0 if "/licenses/by/" in expected else by
+    # If both types are cited, the correct specific license still must be explicit.
+    return matched, restrictive, opposite
+
+
 def inspect_pdf(data, paper):
     import pypdf
     from io import BytesIO
     reader = pypdf.PdfReader(BytesIO(data))
     if reader.is_encrypted or not 1 <= len(reader.pages) <= 200:
         raise ValueError("Unsupported PDF")
-    # No OCR; require matching DOI, title and license statement in article opening pages.
-    opening = "\n".join(page.extract_text() or "" for page in reader.pages[:min(3, len(reader.pages))])
-    compact = re.sub(r"\s+", "", unicodedata.normalize("NFKC", opening).casefold())
+    # Compute the canonical plain page text exactly once; no layout normalization of hashes.
+    texts = [page.extract_text() or "" for page in reader.pages]
+    opening = "\n".join(texts[:3])
     doi = paper["doi"]
     doi_pattern = r"\s*".join(re.escape(c) for c in doi) + r"(?![a-z0-9_/-])"
     if not re.search(doi_pattern, opening.casefold()):
@@ -145,23 +260,23 @@ def inspect_pdf(data, paper):
     found = set(canonical_text(opening).split())
     if not tokens or len(tokens & found) / len(tokens) < .85:
         raise ValueError("Title mismatch on opening pages")
-    restrictive = re.search(r"creative\s+commons\s+attribution.{0,100}(?:non[- ]?commercial|no[- ]?derivatives|share[- ]?alike)",
-                            opening, re.I | re.S) or re.search(r"creativecommons\.org/licenses/(?:by-nc|by-nd|by-sa)", compact)
-    by = (re.search(r"creative\s+commons\s+attribution", opening, re.I)
-          or "creativecommons.org/licenses/by/4.0" in compact
-          or re.search(r"\bCC\s+BY\s+4\.0\b", opening, re.I))
-    cc0 = ("creativecommons.org/publicdomain/zero/1.0" in compact
-           or re.search(r"\bCC0\s*(?:1\.0)?\b", opening, re.I))
     expected = paper["license"]
-    if restrictive or not (by if "/licenses/by/" in expected else cc0):
-        raise ValueError("Permissive license not visible on opening pages or conflicting license")
-    # Retraction notices sometimes contain the original title and DOI.
-    if RETRACTION.search(opening[:1500]):
+    match, restrictive, opposite = license_evidence(opening, expected)
+    # Alternative pypdf layout mode is only for recognizing license text; plain
+    # evidence offsets and hashes do not change. Any explicit restrictive license fails.
+    layout = ""
+    if not match and not restrictive:
+        layout = "\n".join(page.extract_text(extraction_mode="layout") or "" for page in reader.pages[:min(3, len(reader.pages))])
+        alt, alt_restrictive, alt_opposite = license_evidence(layout, expected)
+        match, restrictive, opposite = match or alt, restrictive or alt_restrictive, opposite or alt_opposite
+    if restrictive:
+        raise ValueError("Permissive license not visible on opening pages or conflicting license: explicit restriction")
+    if not match:
+        raise ValueError("Permissive license not visible on opening pages or conflicting license: other license" if opposite
+                         else "Permissive license not visible in plain or layout extraction")
+    if RETRACTION.search(opening[:1500]) or (layout and RETRACTION.search(layout[:1500])):
         raise ValueError("Potential retraction/withdrawal in opening pages")
-    text_pages = []
-    for index, page in enumerate(reader.pages, 1):
-        text = page.extract_text() or ""
-        text_pages.append({"page": index, "characters": len(text), "sha256": sha(text)})
+    text_pages = [{"page": i, "characters": len(text), "sha256": sha(text)} for i, text in enumerate(texts, 1)]
     if sum(p["characters"] for p in text_pages) < 1000:
         raise ValueError("Insufficient extractable text")
     return {"pypdf_version": pypdf.__version__, "pages": text_pages}
@@ -195,12 +310,13 @@ def discover_pool(domain, client):
     return sources, ordered, metadata
 
 
-def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=None):
+def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=None, pmc_fetch=fetch_pmc_pdf):
     as_of = as_of or date.today()
     out.mkdir(parents=True, exist_ok=True)
     papers_dir = out / "papers"
     papers_dir.mkdir(exist_ok=True)
-    report = {"protocol": "agentstudio-phase4b-acquisition-v1", "domain": domain,
+    report = {"protocol": "agentstudio-phase4b-acquisition-v2", "domain": domain,
+              "python_version": platform.python_version(),
               "commit": os.getenv("GITHUB_SHA"), "as_of": as_of.isoformat(),
               "notice": NOTICE, "queries": [], "attempts": [], "papers": [], "complete": False}
     queries, candidates, search_metadata = discover_pool(domain, client)
@@ -214,9 +330,6 @@ def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=Non
             if preliminary_reason:
                 attempt["status"] = "search_prescreen_" + preliminary_reason
                 continue
-            if not pdf_url(search_metadata[doi], doi):
-                attempt["status"] = "search_prescreen_no_supported_vor_pdf_route"
-                continue
             response = client.get(BASE + "/works/" + doi)
             response.raise_for_status()
             item = response.json()["message"]
@@ -226,11 +339,19 @@ def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=Non
                 attempt["status"] = reason
                 continue
             url = pdf_url(item, doi)
-            if not url:
-                attempt["status"] = "no_supported_vor_pdf_route"
-                continue
             attempt["requested_url"] = url
-            data, actual_url = fetch(client, url)
+            archive = None
+            try:
+                if not url:
+                    raise ValueError("No supported publisher PDF route")
+                data, actual_url = fetch(client, url)
+            except Exception as exc:
+                # Do not evade paywalls or bypass publisher controls: retry only
+                # the independently licensed official PMC archive for this DOI.
+                attempt["publisher_failure"] = {"type": type(exc).__name__,
+                                                "reason": str(exc)[:180] if isinstance(exc, ValueError) else None}
+                data, actual_url, archive = pmc_fetch(client, paper, fetch)
+                attempt["archive_route"] = archive
             if not safe_url(actual_url):
                 raise ValueError("Unapproved final URL")
             pdf_hash = sha(data)
@@ -241,6 +362,8 @@ def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=Non
             paper.update(paper_id=pid, domain=domain, pdf_sha256=pdf_hash, source_url=actual_url,
                          screening_status="requires_independent_topic_and_quality_screen",
                          **page_record)
+            if archive:
+                paper["archive_provenance"] = archive
             # Retain only version-matched, license-checked bytes; cite original metadata in manifest.
             (papers_dir / (pid + ".pdf")).write_bytes(data)
             report["papers"].append(paper)

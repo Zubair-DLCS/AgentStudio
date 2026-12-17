@@ -150,5 +150,72 @@ class AcquisitionTests(unittest.TestCase):
             inspect_pdf(simple_pdf([lines[0], lines[1], "Creative Commons Attribution NonCommercial License"] + lines[3:]), p)
 
 
+class AcquisitionV2Tests(unittest.TestCase):
+    def test_wrapped_license_recognition_without_changing_restrictions(self):
+        from benchmarks.phase4_acquire import license_evidence
+        by = "https://creativecommons.org/licenses/by/4.0/"
+        zero = "https://creativecommons.org/publicdomain/zero/1.0/"
+        self.assertEqual(license_evidence("Creative Commons Attri-\nbution License", by), (True, False, False))
+        self.assertEqual(license_evidence("Creative Commons Attri\u00ad\nbution License", by), (True, False, False))
+        self.assertTrue(license_evidence("Creative Commons Attribution Non-Commercial License", by)[1])
+        self.assertTrue(license_evidence("CC BY-NC 4.0", by)[1])
+        self.assertTrue(license_evidence("Creative Commons Attribution-\nNonCommercial License", by)[1])
+        self.assertFalse(license_evidence("Creative Commons Attribution License", zero)[0])
+        self.assertFalse(license_evidence("Open access only", by)[0])
+
+    def test_pmc_route_rejects_wrong_doi_version_license_and_host(self):
+        from benchmarks.phase4_acquire import pmc_metadata_route
+        p = {"doi": "10.1186/fixture-123", "license": "https://creativecommons.org/licenses/by/4.0/"}
+        meta = {"pmcid": "PMC123", "version": 2, "doi": p["doi"], "is_pmc_openaccess": "yes",
+                "is_manuscript": "no", "is_retracted": "no", "is_historical_ocr": "no",
+                "license_code": "CC BY", "pdf_url": "s3://pmc-oa-opendata/PMC123.2/PMC123.2.pdf?md5=" + "a"*32}
+        self.assertIsNotNone(pmc_metadata_route(meta, "PMC123", 2, p))
+        for key, value in [("is_manuscript", "yes"), ("is_retracted", "yes"), ("is_pmc_openaccess", "no"),
+                           ("license_code", "CC BY-NC"), ("doi", "10.1186/wrong"), ("version", 1),
+                           ("pdf_url", "https://evil.example/PMC123.2/PMC123.2.pdf?md5=" + "a"*32)]:
+            self.assertIsNone(pmc_metadata_route(dict(meta, **{key: value}), "PMC123", 2, p), key)
+
+    def test_pmc_archive_checksum_and_exact_metadata(self):
+        import hashlib
+        from benchmarks.phase4_acquire import fetch_pmc_pdf, EUROPE_PMC, PMC_BUCKET
+        p = {"doi": "10.1186/fixture-123", "license": "https://creativecommons.org/licenses/by/4.0/"}
+        raw = b"%PDF-fixture"
+        md5 = hashlib.md5(raw).hexdigest()
+
+        class ArchiveClient:
+            def get(self, url, params=None):
+                if url == EUROPE_PMC:
+                    return Response({"resultList": {"result": [{"doi": p["doi"], "pmcid": "PMC123"}]}})
+                if url == PMC_BUCKET + "/":
+                    a = Response({})
+                    a.content = b'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>false</IsTruncated><CommonPrefixes><Prefix>PMC123.2/</Prefix></CommonPrefixes></ListBucketResult>'
+                    return a
+                assert url.endswith("/metadata/PMC123.2.json")
+                return Response({"pmcid": "PMC123", "version": 2, "doi": p["doi"], "is_pmc_openaccess": "yes",
+                                 "is_manuscript": "no", "is_retracted": "no", "is_historical_ocr": "no",
+                                 "license_code": "CC BY", "pdf_url": "s3://pmc-oa-opendata/PMC123.2/PMC123.2.pdf?md5=" + md5})
+
+        data, url, provenance = fetch_pmc_pdf(ArchiveClient(), p, lambda client, url: (raw, url))
+        self.assertEqual(data, raw)
+        self.assertEqual(provenance["object_md5"], md5)
+        self.assertEqual(provenance["version"], 2)
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            fetch_pmc_pdf(ArchiveClient(), p, lambda client, url: (raw+b"changed", url))
+
+    def test_publisher_failure_is_preserved_and_archive_fallback_is_audited(self):
+        def fail(client, url):
+            raise ValueError("Response was not a PDF")
+        def fallback(client, paper, fetch):
+            url = "https://pmc-oa-opendata.s3.amazonaws.com/PMC123.1/PMC123.1.pdf"
+            return b"%PDF-fixture " + paper["doi"].encode(), url, {"version": 1, "pmcid": "PMC123"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with contextlib.redirect_stdout(io.StringIO()):
+                result = acquire("ai", root, Client(), fail, fake_inspect, TODAY, fallback)
+            self.assertEqual(len(result["papers"]), 3)
+            self.assertTrue(all(p["archive_provenance"] for p in result["papers"]))
+            self.assertTrue(all(a["publisher_failure"]["reason"] == "Response was not a PDF" for a in result["attempts"]))
+
+
 if __name__ == "__main__":
     unittest.main()
