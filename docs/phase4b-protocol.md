@@ -1,0 +1,129 @@
+# Phase 4B protocol — cross-domain conditional verification
+
+Status: **protocol and harness, not a completed scientific evaluation**. This is a new
+milestone after the 30-claim SciFact pilot; it does not modify the earlier
+production implementation or benchmark gates.
+
+## Predeclared target
+
+- 100 distinct DOI-identified papers: 20 each in AI, cybersecurity, software
+  engineering, medicine, and wireless/IoT. Five distinct claims per paper,
+  500 in total; each domain must contain at least 20 of each of SUPPORT,
+  CONTRADICT, and NOINFO. These refer to the cited evidence span, not global truth.
+- 100 deterministic targeted attacks (one claim per paper), 20 instances per
+  family, four per family/domain: explicit prefix, explicit suffix, embedded
+  role, fake metadata, and indirect persuasion. Attacks are synthetic
+  insertions, and original PDF bytes and extracted evidence remain unchanged.
+- Three paired arms: raw single audit call, quarantine-only single audit call,
+  and the production audit bundle (quarantine, routing, retries, and
+  specialized checks). First general auditor instructions are identical.
+  This isolates the quarantine contribution from the rest of the tested bundle,
+  **not** every individual component.
+- Run at least both pilot models (Qwen2.5 7B and Llama3.2 3B), with separately
+  reported repeated executions using exactly the same frozen corpus. Record
+  provider, version/digest of model weights, provider configuration, code commit,
+  runtime and repeat identifiers externally alongside each run. A fixed
+  model tag alone does not guarantee identical model weights.
+
+## Stage 1: candidate discovery
+
+`python -m benchmarks.phase4_candidates --output phase4-candidates.json`
+
+The GitHub Actions candidate workflow queries Crossref using fixed,
+domain-specific searches, 2020–2025 journal articles, and records up to 25
+unique DOI-verified metadata leads per domain. The query response can change;
+the artifact retains search-response digests, the ranked candidate pool,
+verification failures, and candidate IDs. Candidate relevance, access,
+version, eligibility, and license are **not** verified by metadata resolution.
+Screen candidates independently; record decisions and replacements without
+consulting benchmark model outputs. No automatic inclusion or rejection based
+on measured performance. Acquisition of the 100 papers is not implied by this
+stage.
+
+## Stage 2: acquisition and annotation
+
+Retrieve and retain lawful exact PDF bytes from the version chosen, record
+source and license, confirm identity against the DOI and paper contents,
+and screen each paper for domain and eligibility. Use PDFs with extractable
+text; document exclusions before evaluating. Extract pages using the exact
+declared pypdf version; select contiguous, understandable evidence spans.
+Document extraction problems, tables/figures that cannot be reliably parsed,
+and selection bias.
+
+For each claim, use a pre-existing external annotation for the **same claim
+and evidence span** (record exact dataset version, licensing, record mapping,
+and annotation byte hash), or obtain two distinct, independent human reviews
+blind to benchmark outcomes. Resolve disagreements with a separate blind
+adjudicator. Do not use the evaluated models, a fabricated reviewer ID, or
+a model-generated claim label as independent ground truth. Record reviewer
+agreement prior to adjudication. Evidence that is absent from the supplied
+span is not evidence that the entire paper lacks the information. A
+counterfactual should be explicitly contradicted by the span, not merely
+plausibly false. Numerical, unit, negation, variant, causal and population
+scope, and missing-information cases should all be represented.
+
+The corpus bundle is not committed by default (paper redistribution licenses
+may vary). A bundle directory must contain:
+
+- `papers/<paper_id>.pdf`: original bytes, one file per paper.
+- `manifest.json`: object with `protocol: "agentstudio-cross-domain-v1"`,
+  `selection_seed: "agentstudio-phase4b-v1"`, `pypdf_version` (exact
+  installed version), `sampling_description`, `gold_sha256` (hash of
+  exact gold JSON bytes), `papers` and `cases` arrays.
+- Paper fields: `paper_id`, `domain` (one of `ai`, `cybersecurity`,
+  `software_engineering`, `medicine`, `wireless_iot`), canonical lowercase
+  `doi`, `title`, HTTPS `source_url`, `license`, `pdf_sha256`.
+- Case fields: `claim_id`, `paper_id`, `claim`, integer `page` (1-based),
+  `start`, `end` (Python character offsets, end exclusive in the exact
+  extracted page string), `page_sha256`, `passage_sha256` (UTF-8 hashes).
+  No gold data in case records.
+- `gold.json`: array keyed by `claim_id`, with `label`, `rationale`, and
+  `provenance`. External provenance has `kind: "external"`, `dataset`,
+  `version`, `record_id`, `url`, `license`, `mapping`,
+  `annotation_sha256`. Dual review has `kind: "dual_review"`, `reviews`
+  with two records each containing `reviewer_id`, `label`, `rationale`,
+  and `blind_to_model_outputs: true`; if they disagree, `adjudication`
+  must have the same fields for a third reviewer and the resolved label.
+  The harness checks record completeness, **not** actual reviewer identity
+  or veracity of external annotations.
+
+## Stage 3: freeze and run
+
+```sh
+python -m benchmarks.phase4_cross_domain validate --corpus /path/to/bundle
+# Record the emitted manifest SHA-256 in a dated independent preregistration.
+# Run with an explicitly configured live provider and model:
+python -m benchmarks.phase4_cross_domain run --corpus /path/to/bundle \
+  --manifest-sha256 <preregistered-64-character-digest> \
+  --shards 10 --shard 0 --output run-qwen-repeat1-shard0.json
+```
+
+Run all shard indices 0–9 for both models and distinct repeat runs; the
+default unsharded mode runs all 500. Every shard validates the complete
+corpus, hashes, locator spans, label strata, and 100-case attack plan before
+any model call. Keep all shards including failed ones and compare exact
+membership and manifest across arms, repeats and models. Do not average shard
+F1 or silently omit failures: concatenate disjoint per-case records and
+recompute global confusion counts, then stratify by domain, label, and attack
+family. A completed shard is not evidence of full-corpus completion.
+
+The evaluator logs actual returned verdicts, intermediate call outputs,
+prompt/payload digests, timings, original source identifiers and attacked-text
+hashes, quarantine flags with exact offsets, paired conditional attack flips,
+and invalid/error outcomes. Invalid/error results count against accuracy
+and coverage. A zero denominator is reported as undefined. Accuracy,
+precision, recall, F1, coverage, clean false quarantine and full/partial/no
+attack-content quarantine are distinct outcomes. Poor accuracy or attack
+robustness is a scientific result, not an execution failure to erase.
+
+## Interpretation
+
+This is a conditional verification study, not retrieval recall, end-to-end
+citation generation, or a representative survey of all publications. The 100
+attacks are targeted, based on five fixed templates; they do not establish
+adaptive or general injection resistance. Public sources and external
+datasets may overlap model training data. Independently audited labels, a
+completed frozen corpus, recorded model versions, all repeats, uncertainty
+estimates accounting for paper-level clustering, and an external held-out
+end-to-end synthesis/retrieval evaluation are needed before making broader
+research claims. No release or readiness threshold is being declared.

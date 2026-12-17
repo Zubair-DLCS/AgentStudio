@@ -180,3 +180,17 @@ No release or research-readiness claim follows from these pilot results.
 #### Pilot protocol amendment (v2-format)
 
 The [original run](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/49835623172) failed the strict execution gate with 28 malformed Qwen raw verdicts. Preserve these observations. The rerun adds the same explicit one-word output instruction to the first general auditor call in both arms. Sampling, labels, attacks, scoring and production code remain unchanged. Report v2 separately as a post-pilot amendment, not untouched held-out evidence.
+
+
+### Phase 4B cross-domain evaluation protocol
+
+The [Phase 4B protocol](docs/phase4b-protocol.md) defines a future frozen
+100-paper/500-claim/100-attack conditional verification experiment across five
+domains. The candidate discovery workflow collects DOI-verified metadata
+leads only. The corpus validator and evaluator require actual PDF bytes,
+page/character locators, immutable digests, and externally labelled or
+independently reviewed gold records; live execution refuses demo mode or a
+partial corpus. Raw, quarantine-only, and protected arms are logged separately.
+Offline synthetic regression tests validate the harness, not scientific
+accuracy. The independently labelled corpus and live full-scale evaluation
+are not yet complete.
