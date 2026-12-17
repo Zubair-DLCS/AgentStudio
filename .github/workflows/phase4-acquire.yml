@@ -1,0 +1,58 @@
+name: Phase 4B licensed PDF acquisition
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/phase4-acquire.yml'
+      - 'benchmarks/phase4_acquire.py'
+      - 'benchmarks/phase4_acquisition_summary.py'
+permissions:
+  contents: read
+jobs:
+  acquire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        domain: [ai, cybersecurity, software_engineering, medicine, wireless_iot]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt 'pypdf==6.21.4'
+      - name: Retrieve and verify licensed PDF candidates
+        run: |
+          set -o pipefail
+          mkdir -p acquisition
+          python -u -m benchmarks.phase4_acquire --domain "${{ matrix.domain }}" --output acquisition | tee acquisition/acquisition-log.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase4-acquire-${{ matrix.domain }}
+          path: acquisition/
+          retention-days: 14
+  verify:
+    if: always()
+    needs: acquire
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt 'pypdf==6.21.4'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: phase4-acquire-*
+          path: acquired
+      - run: python -u -m benchmarks.phase4_acquisition_summary --root acquired --output acquisition-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase4-acquisition-summary
+          path: acquisition-summary.json

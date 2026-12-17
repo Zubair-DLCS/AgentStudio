@@ -127,3 +127,44 @@ completed frozen corpus, recorded model versions, all repeats, uncertainty
 estimates accounting for paper-level clustering, and an external held-out
 end-to-end synthesis/retrieval evaluation are needed before making broader
 research claims. No release or readiness threshold is being declared.
+
+### Stage 2A: licensed PDF acquisition supplement (pre-freeze)
+
+The broad discovery artifact is a metadata-only snapshot. Its original output
+contains 125 distinct DOI-verified leads; explicit retractions and registry
+records are among them. The licensed PDF acquisition workflow uses a separately
+documented, pre-evaluation supplement, restricted to PLOS, BMC and Springer
+DOI prefixes. It queries a fixed recent publication window and round-robins
+seed-ranked results across the three publisher groups. This source constraint
+is practical for exact, approved PDF routes but **limits venue and subject
+representativeness**. The original broader discovery is preserved, not
+retroactively modified.
+
+The acquisition gate checks article type, updates/retraction/withdrawal
+metadata, publication dates, author attribution, an effective explicit
+CC BY 4.0 or CC0 version-of-record license, and a supported DOI-specific
+HTTPS PDF route. On download it verifies PDF bytes/size, document identity
+on the first three pages, opening-page license text, readable page text,
+and hashes each extracted page. Restricted or conflicting license indicators,
+paywalls, unsupported URLs, parse errors and missing identity are recorded,
+not relabelled as success. License metadata/text is a conservative automated
+screen, not a complete third-party-rights or retraction audit. Reviewers must
+check article eligibility, corrections, licensing exceptions and topical fit.
+
+The workflow attempts 20 candidate PDFs per domain and uploads retained
+licensed PDF bytes and attribution manifests as temporary Actions artifacts
+(14 days). A separate job re-downloads artifacts, independently re-extracts
+every page and checks every hash, DOI uniqueness and extractor version
+consistency across domains. A shortfall or duplicate paper is a failed
+acquisition gate, not a reason to tune measured results. No articles are
+committed to Git. The screening intake is intentionally blank, because
+source acquisition does not create independent claims or labels.
+
+Run acquisition independently for any domain:
+```sh
+python -m benchmarks.phase4_acquire --domain ai --output acquisition
+```
+
+Source API/publisher policy references:
+- Crossref REST filters: https://www.crossref.org/documentation/retrieve-metadata/rest-api/rest-api-filters
+- PLOS licensing: https://journals.plos.org/plosone/s/licenses-and-copyright

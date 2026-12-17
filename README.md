@@ -194,3 +194,9 @@ partial corpus. Raw, quarantine-only, and protected arms are logged separately.
 Offline synthetic regression tests validate the harness, not scientific
 accuracy. The independently labelled corpus and live full-scale evaluation
 are not yet complete.
+
+The separate **Phase 4B licensed PDF acquisition** workflow is a pre-freeze
+supplement: it attempts DOI-bound, openly licensed PDFs across the five
+domains, records exact byte/page hashes and all exclusions, and independently
+verifies the retained artifacts. This is a publisher-restricted acquisition
+pipeline, not completed corpus screening or scientific validation.
