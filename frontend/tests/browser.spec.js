@@ -23,12 +23,20 @@ test('research workspace displays streamed evidence and review', async ({page}) 
  {stage:'review',message:'Audit completed',review:{claims:[{claim:'Fixture claim',citations:['E1']}],rejected:[],sources:{E1:{name:'Fixture paper',page:2,passage:'Fixture evidence',sha256:'a'.repeat(64)}},notice:'Test fixture'}},
  {stage:'complete',message:'Research execution finished'}
  ].map(e=>JSON.stringify(e)).join('\n')+'\n'}));
- await page.goto('http://localhost:8000');
+ await page.goto('http://127.0.0.1:8000');
  await page.getByRole('button',{name:'Literature Review Expert'}).click();
  await page.getByLabel('Research objective').fill('RF jamming');
- await expect(page.getByRole('button',{name:'Run autonomous review'})).toBeDisabled();
- await page.getByRole('checkbox',{name:/I authorize sending search queries/}).check();
- await page.getByRole('button',{name:'Run autonomous review'}).click();
+ const review = page.getByRole('button',{name:'Run autonomous review'});
+ const consent = page.getByRole('checkbox',{name:/I authorize sending search queries/});
+ await expect(consent).not.toBeChecked();
+ await expect(review).toBeDisabled();
+ await consent.check();
+ await expect(review).toBeEnabled();
+ await consent.uncheck();
+ await expect(review).toBeDisabled();
+ await consent.check();
+ await expect(review).toBeEnabled();
+ await review.click();
  await expect(page.getByText('Fixture claim',{exact:true})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Research integrity dashboard'})).toBeVisible();
  await page.getByText('E1 · Fixture paper · page 2',{exact:true}).click();

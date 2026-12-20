@@ -32,13 +32,17 @@ jobs:
         run: |
           curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
           sh /tmp/install-ollama.sh
-          ollama serve > /tmp/ollama.log 2>&1 &
-          for i in $(seq 1 30); do
-            if curl -fsS http://localhost:11434/api/tags; then break; fi
-            sleep 2
-          done
+          # The installer starts a systemd service on GitHub's Ubuntu runner.
+          if ! systemctl is-active --quiet ollama; then
+            ollama serve > /tmp/ollama.log 2>&1 &
+          fi
+          if ! curl -fsS --retry 29 --retry-delay 2 --retry-connrefused \
+            --max-time 3 --retry-max-time 60 "$OLLAMA_URL/api/tags" > /dev/null; then
+            echo "::error::Ollama did not become ready before the model pull"
+            exit 1
+          fi
           ollama pull "$OLLAMA_MODEL"
-          curl --fail --max-time 240 -sS http://localhost:11434/api/generate -d "{\"model\":\"$OLLAMA_MODEL\",\"prompt\":\"Say ready\",\"stream\":false,\"options\":{\"num_predict\":8}}"
+          curl --fail --max-time 240 -sS "$OLLAMA_URL/api/generate" -d "{\"model\":\"$OLLAMA_MODEL\",\"prompt\":\"Say ready\",\"stream\":false,\"options\":{\"num_predict\":8}}"
       - name: Run benchmark
         run: |
           set -o pipefail
