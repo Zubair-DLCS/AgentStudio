@@ -1,0 +1,26 @@
+name: Launch six main validation workflows
+on:
+  push:
+    branches: ['validation/main-8c064c7']
+    paths: ['.github/workflows/launch-validation.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    if: github.repository == 'Zubair-DLCS/AgentStudio' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify main and dispatch the six remaining checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=Zubair-DLCS/AgentStudio
+          head=$(gh api "repos/$repo/commits/main" --jq .sha)
+          test "$head" = '8c064c7256044c0dc8dc3544189ff88dfdc6f07e'
+          for workflow in phase4-scifact multi-paper-benchmark real-world-benchmark phase4-candidates phase4-acquire phase4-focused; do
+            gh workflow run "$workflow.yml" --repo "$repo" --ref main
+            echo "Dispatched $workflow on main"
+          done
