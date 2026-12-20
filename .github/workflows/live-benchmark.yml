@@ -2,7 +2,7 @@ name: Live model benchmark
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'repair/ci-consent-and-live-benchmark']
     paths:
       - '.github/workflows/live-benchmark.yml'
       - 'benchmarks/reliability.py'
