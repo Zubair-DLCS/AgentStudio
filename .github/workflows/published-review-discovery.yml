@@ -1,0 +1,44 @@
+name: Published review discovery evaluation
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/systematic-review-workspace']
+    paths:
+      - 'benchmarks/published_review_discovery.py'
+      - 'tests/test_published_review_discovery.py'
+      - '.github/workflows/published-review-discovery.yml'
+permissions:
+  contents: read
+jobs:
+  discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        review: [Abgaz_2023, Lewowski_2021, Brons_2024]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_published_review_discovery.py
+      - name: Download pinned independent labels
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: |
+          curl -fLsS --retry 2 "https://raw.githubusercontent.com/asreview/synergy-dataset/7efde4a37bed9e8d71f19421b90eae3485184c4d/datasets/$REVIEW/${REVIEW}_ids.csv" -o external-labels.csv
+      - name: Run bounded live discovery; compare after execution
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: |
+          set -o pipefail
+          python -u -m benchmarks.published_review_discovery --review "$REVIEW" --labels external-labels.csv --output discovery-results.json | tee discovery.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-review-${{ matrix.review }}
+          path: |
+            discovery-results.json
+            discovery.log

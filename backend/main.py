@@ -223,6 +223,9 @@ async def read_manuscript(request: Request, format: str):
     except Exception as exc:
         raise HTTPException(400,"Invalid, empty or unsupported manuscript") from exc
 
+from backend.slr_workspace import router as slr_workspace_router
+app.include_router(slr_workspace_router)
+
 # Production frontend; API routes above remain available.
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles

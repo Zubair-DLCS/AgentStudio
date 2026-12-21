@@ -207,3 +207,14 @@ The [local review coordinator](docs/phase4b-protocol.md#run-the-independent-revi
 turns screened, human-authored cases into separate reviewer packets, measures
 agreement, isolates disagreements for adjudication and validates the final
 PDF-bound corpus. The tool does not generate reference labels or certify reviewer independence.
+
+### Systematic review workspace
+
+Open **Systematic review** for the integrated protocol-based researcher workflow.
+Declare the question, database queries, screening rules and retrieval limits once.
+A configured live provider performs bounded discovery, retrieval, synthesis and
+supplementary citation auditing; the default demo configuration permits
+metadata-only discovery, not simulated scientific claims. Inspect the ledger and
+evidence, then download a Word draft, JSON trace, canonical ledger or blank
+independent-review packets. The original workspace remains available.
+See [workspace instructions and validation protocol](docs/systematic-review-workspace.md).
