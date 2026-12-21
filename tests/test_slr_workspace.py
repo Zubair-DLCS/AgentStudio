@@ -44,8 +44,9 @@ class WorkspaceTests(unittest.TestCase):
     def setUp(self): self.client=TestClient(app)
     def request(self, **extra):
         return dict(protocol=copy.deepcopy(P),metadata_only=False,allow_external=True,**extra)
-    def run_fixture(self,metadata_only=False):
+    def run_fixture(self,metadata_only=False,protocol=None):
         payload=self.request();payload["metadata_only"]=metadata_only
+        if protocol is not None:payload["protocol"]=protocol
         with patch.dict("os.environ",{"AGENTSTUDIO_PROVIDER":"ollama"}),patch.object(ws,"execute",fixture_execute):
             r=self.client.post("/api/research/protocol/run",json=payload)
         self.assertEqual(r.status_code,200,r.text[:1000])
@@ -90,6 +91,17 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(a,b);self.assertEqual(a["source_report_sha256"],slr.sha(ledger.content))
             self.assertIsNone(a["reviewer_id"]);self.assertIsNone(a["answers"][0]["eligibility"])
             self.assertNotIn("draft_review",a);self.assertNotIn("E999",z.read("A.json").decode())
+
+    def test_v2_title_field_survives_api_and_word_export(self):
+        p=copy.deepcopy(P);p["protocol"]=slr.VERSION_V2
+        p["queries"]=[{"query":"transformer","rows":10,"field":"title"}]
+        _,bundle=self.run_fixture(True,p)
+        self.assertTrue(bundle["report"]["execution_complete"])
+        self.assertEqual(bundle["report"]["searches"][0]["params"]["query.title"],"transformer")
+        word=self.client.post("/api/research/protocol/export",json={"bundle":bundle})
+        self.assertEqual(word.status_code,200,word.text[:200])
+        text="\n".join(x.text for x in Document(io.BytesIO(word.content)).paragraphs)
+        self.assertIn("Crossref · query.title: transformer",text)
 
     def test_metadata_only_and_tamper_rejection(self):
         _,bundle=self.run_fixture(True)

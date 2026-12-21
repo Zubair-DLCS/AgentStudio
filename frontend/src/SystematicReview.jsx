@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from 'react';
 
 const version='agentstudio-slr-protocol-v1';
+const pairedVersion='agentstudio-slr-protocol-v2';
 const publicationTypes=['journal-article','proceedings-article','posted-content','preprint','book-chapter'];
 const stateNames={
  metadata_unavailable:'Metadata unavailable',metadata_review_required:'Metadata review required',
@@ -15,6 +16,7 @@ const headers={'Content-Type':'application/json'};
 const stageNames={protocol:'Protocol',discovery:'Discovery',screening:'Screening',retrieval:'Retrieval',synthesis:'Synthesis',citation_audit:'Citation audit',result:'Results',error:'Error'};
 
 export default function SystematicReview(){
+ const [strategy,STR]=useState('bibliographic');
  const [question,Q]=useState(''),[queries,QS]=useState(''),[seeds,S]=useState('');
  const [rows,R]=useState(15),[start,Y0]=useState(2015),[end,Y1]=useState(new Date().getFullYear());
  const [include,I]=useState(''),[exclude,X]=useState(''),[types,T]=useState(publicationTypes.slice(0,4));
@@ -25,7 +27,10 @@ export default function SystematicReview(){
  useEffect(()=>{let active=true;fetch('/api/research/protocol/config').then(r=>{if(!r.ok)throw Error('Could not load model configuration');return r.json();}).then(c=>{if(active){CFG(c);MO(!c.live_draft_available);}}).catch(e=>{if(active)ERR(e.message);});return()=>{active=false;};},[]);
  function protocol(){
    const search=lines(queries);if(!search.length&&!lines(seeds).length)search.push(question.trim().slice(0,250));
-   return {protocol:version,research_question:question.trim(),queries:search.map(query=>({query,rows:Number(rows)})),seed_dois:lines(seeds).map(d=>d.replace(/^https:\/\/doi\.org\//i,'').toLowerCase()),
+   const paired=strategy==='paired',budget=Number(rows);
+   const planned=paired?search.flatMap(query=>[{query,rows:Math.ceil(budget/2),field:'bibliographic'},
+     {query,rows:Math.floor(budget/2),field:'title'}]):search.map(query=>({query,rows:budget}));
+   return {protocol:paired?pairedVersion:version,research_question:question.trim(),queries:planned,seed_dois:lines(seeds).map(d=>d.replace(/^https:\/\/doi\.org\//i,'').toLowerCase()),
      year_range:[Number(start),Number(end)],eligible_types:types,include_title_any:lines(include),exclude_title_any:lines(exclude),
      max_retrieval:Number(retrieval),max_passages_per_paper:Number(passages),max_evidence_passages:Number(selected)};
  }
@@ -34,7 +39,7 @@ export default function SystematicReview(){
    try{
      if(!consent)throw Error('Authorize external processing first.');
      const p=protocol();
-     if(p.queries.length>10||p.queries.length*Number(rows)>150)throw Error('At most 10 queries and 150 returned rows in total.');
+     if(p.queries.length>10||p.queries.reduce((sum,q)=>sum+q.rows,0)>150||p.queries.some(q=>!Number.isInteger(q.rows)||q.rows<1||q.rows>100))throw Error('At most 10 search requests and 150 returned rows in total; each request must have 1–100 rows.');
      const r=await fetch('/api/research/protocol/run',{method:'POST',headers,body:JSON.stringify({protocol:p,metadata_only:metadataOnly,allow_external:consent})});
      if(!r.ok){const d=await r.json();throw Error(typeof d.detail==='string'?d.detail:'Invalid review protocol or unavailable service.');}
      if(!r.body)throw Error('No response stream.');
@@ -67,8 +72,12 @@ export default function SystematicReview(){
        <label>Research question<textarea value={question} maxLength={1500} placeholder="What does the published evidence show about…?" onChange={e=>Q(e.target.value)}/></label>
        <label>Database queries (one per line)<textarea value={queries} placeholder="Optional: defaults to the research question (first 250 characters)" onChange={e=>QS(e.target.value)}/></label>
        <div className="slr-pair"><label>From year<input type="number" min="1900" max="2100" value={start} onChange={e=>Y0(e.target.value)}/></label><label>To year<input type="number" min="1900" max="2100" value={end} onChange={e=>Y1(e.target.value)}/></label></div>
-       <label>Results per query<input type="number" min="1" max="100" value={rows} onChange={e=>R(e.target.value)}/></label>
-       <p className="slr-muted">{actualQueries.length} queries · at most {actualQueries.length*Number(rows)} database rows (limit 150).</p>
+       <label>Discovery strategy<select value={strategy} onChange={e=>STR(e.target.value)}>
+         <option value="bibliographic">Bibliographic search (original)</option>
+         <option value="paired" disabled={!config?.supported_protocol_versions?.includes(pairedVersion)}>Bibliographic + title search (experimental)</option>
+       </select></label>
+       <label>Results per entered query<input type="number" min={strategy==='paired'?2:1} max="100" value={rows} onChange={e=>R(e.target.value)}/></label>
+       <p className="slr-muted">{actualQueries.length} requests · at most {actualQueries.reduce((sum,q)=>sum+q.rows,0)} database rows (limit 150). {strategy==='paired'&&'Each query budget is split across both fields.'}</p>
        <details><summary>Eligibility and retrieval settings</summary>
          <label>Seed DOIs (one per line)<textarea value={seeds} onChange={e=>S(e.target.value)} placeholder="10.48550/arxiv.1706.03762"/></label>
          <label>Include any title term (one per line)<textarea value={include} onChange={e=>I(e.target.value)} placeholder="Leave blank to avoid mandatory title matching"/></label>
@@ -102,7 +111,7 @@ export default function SystematicReview(){
          <button disabled={exporting} onClick={()=>exportFile('ledger','Canonical_Review_Ledger.json')}>Download canonical ledger</button>
          <button disabled={exporting||!retrievalCandidates} onClick={()=>exportFile('packets','Independent_Review_Packets.zip')}>Blank reviewer packets</button>
        </div><details><summary>Protocol and report fingerprints</summary><pre>{JSON.stringify(report.protocol,null,2)}</pre><p>Protocol SHA-256: {report.protocol_sha256}</p><p>Report SHA-256: {bundle.report_sha256}</p></details></div>
-       <div className="slr-panel"><h3>Search coverage</h3>{report.searches.length===0&&<p>Explicit seed DOIs only; no database search.</p>}{report.searches.map((s,i)=><article key={i}><strong>{s.params['query.bibliographic']}</strong><p>{s.status} · {s.returned} returned / {s.reported_total??'unknown'} reported matches</p>{s.truncated&&<p className="slr-warning">Search capped; not exhaustive.</p>}</article>)}</div>
+       <div className="slr-panel"><h3>Search coverage</h3>{report.searches.length===0&&<p>Explicit seed DOIs only; no database search.</p>}{report.searches.map((s,i)=><article key={i}><strong>{s.params['query.title']!==undefined?'Title: ':'Bibliographic: '}{s.params['query.title']??s.params['query.bibliographic']}</strong><p>{s.status} · {s.returned} returned / {s.reported_total??'unknown'} reported matches</p>{s.truncated&&<p className="slr-warning">Search capped; not exhaustive.</p>}</article>)}</div>
        <div className="slr-panel"><h3>Screening and retrieval ledger</h3><p>Independent full-text decisions: {counts.independently_included_studies}. Metadata rules are preliminary, not expert screening.</p>
        <label>Filter records<select value={filter} onChange={e=>F(e.target.value)}><option value="all">All records ({counts.unique_records})</option>{Object.entries(counts.by_terminal_state).filter(([,v])=>v).map(([s,v])=><option key={s} value={s}>{stateText(s)} ({v})</option>)}</select></label>
        {report.records.filter(r=>filter==='all'||r.status===filter).map(r=><article key={r.doi}><strong>{r.metadata?.title??r.doi}</strong><p><a href={'https://doi.org/'+encodeURI(r.doi)} target="_blank" rel="noreferrer">{r.doi}</a> · {r.metadata?.year??'Unknown year'}</p><span className="slr-tag">{stateText(r.status)}</span><p>{stateText(r.reason)}</p>{r.retrieval&&<details><summary>Retrieved source and fingerprint</summary><p>{r.retrieval.format} · {r.retrieval.candidate_passages} passages</p><p>{r.retrieval.source_url}</p><pre>{r.retrieval.source_sha256}</pre></details>}</article>)}</div>

@@ -1,0 +1,50 @@
+name: Discovery strategy comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/paired-discovery']
+    paths:
+      - 'backend/slr.py'
+      - 'benchmarks/discovery_strategy_comparison.py'
+      - 'tests/test_discovery_strategy.py'
+      - '.github/workflows/discovery-strategy-comparison.yml'
+permissions:
+  contents: read
+jobs:
+  discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        review: [Adamo_2021, Greca_2023, Wolters_2018]
+        strategy: [original, paired]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_discovery_strategy.py
+      - name: Download pinned independent labels
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: |
+          curl -fLsS --retry 2 "https://raw.githubusercontent.com/asreview/synergy-dataset/7efde4a37bed9e8d71f19421b90eae3485184c4d/datasets/$REVIEW/${REVIEW}_ids.csv" -o external-labels.csv
+      - name: Discover and screen with fixed protocol
+        env:
+          REVIEW: ${{ matrix.review }}
+          STRATEGY: ${{ matrix.strategy }}
+        run: |
+          set -o pipefail
+          extra=()
+          if [ "$REVIEW" = "Greca_2023" ]; then extra=(--recovery-only); fi
+          python -u -m benchmarks.discovery_strategy_comparison --review "$REVIEW" --strategy "$STRATEGY" --labels external-labels.csv --output comparison.json "${extra[@]}" | tee comparison.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: discovery-comparison-${{ matrix.review }}-${{ matrix.strategy }}
+          path: |
+            comparison.json
+            comparison.log

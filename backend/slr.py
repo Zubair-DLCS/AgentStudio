@@ -23,6 +23,7 @@ from backend.research import BASE, normalize_doi, record
 from backend.synthesis import synthesize, quarantine_passage
 
 VERSION = "agentstudio-slr-protocol-v1"
+VERSION_V2 = "agentstudio-slr-protocol-v2"
 NOTICE = ("Bounded, reproducible preliminary review draft. Search result caps and unavailable full text "
           "limit recall. Metadata/title screening is not independent full-text eligibility or quality assessment. "
           "Model-supported claims are not human verified. Source-byte hashes are retrieval snapshots; "
@@ -67,14 +68,17 @@ def validate_protocol(p):
     fields = {"protocol", "research_question", "queries", "seed_dois", "year_range",
               "eligible_types", "include_title_any", "exclude_title_any", "max_retrieval",
               "max_passages_per_paper", "max_evidence_passages"}
-    require(isinstance(p, dict) and set(p) == fields and p["protocol"] == VERSION, "Invalid protocol fields/version")
+    require(isinstance(p, dict) and set(p) == fields and p["protocol"] in (VERSION, VERSION_V2), "Invalid protocol fields/version")
     require(isinstance(p["research_question"], str) and 5 <= len(p["research_question"].strip()) <= 1500,
             "Invalid research question")
     q = p["queries"]
-    require(isinstance(q, list) and len(q) <= 10 and all(isinstance(x, dict) and set(x) == {"query", "rows"}
+    v2 = p["protocol"] == VERSION_V2
+    query_fields = {"query", "rows", "field"} if v2 else {"query", "rows"}
+    require(isinstance(q, list) and len(q) <= 10 and all(isinstance(x, dict) and set(x) == query_fields
+                and (not v2 or x["field"] in ("title", "bibliographic"))
                 and isinstance(x["query"], str) and 3 <= len(x["query"].strip()) <= 250
                 and type(x["rows"]) is int and 1 <= x["rows"] <= 100 for x in q), "Invalid Crossref queries")
-    require(len({x["query"].strip() for x in q}) == len(q), "Duplicate query")
+    require(len({(x["query"].strip(), x.get("field", "bibliographic")) for x in q}) == len(q), "Duplicate query")
     require(sum(x["rows"] for x in q) <= 150, "Total database row budget exceeds 150")
     seeds = p["seed_dois"]
     require(isinstance(seeds, list) and len(seeds) <= 20 and all(isinstance(d, str) and doi_value(d) == d for d in seeds)
@@ -265,7 +269,7 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
     lo, hi = protocol["year_range"]
     for i, q in enumerate(protocol["queries"]):
         notify("discovery", f"Searching Crossref query {i+1} of {len(protocol['queries'])}")
-        params = {"query.bibliographic": q["query"], "rows": q["rows"],
+        params = {"query." + q.get("field", "bibliographic"): q["query"], "rows": q["rows"],
                   "filter": f"from-pub-date:{lo}-01-01,until-pub-date:{hi}-12-31"}
         info = {"database": "Crossref", "params": params, "returned": 0, "reported_total": None,
                 "truncated": None, "status": "failed"}
@@ -286,6 +290,13 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
         except Exception as exc:
             info.update(failure(exc))
     report["records"] = list(by_doi.values())
+    if protocol["protocol"] == VERSION_V2:
+        # Seeds precede discovery. Interleave query ranks so the first query
+        # cannot consume the entire retrieval budget before other lanes.
+        def priority(row):
+            return min((0, o["index"], 0) if o["method"] == "explicit_doi_seed"
+                       else (1, o["row"], o["query_index"]) for o in row["origins"])
+        report["records"].sort(key=priority)
     attempts = 0
     for i, row in enumerate(report["records"], 1):
         notify("screening", f"Checking record {i} of {len(report['records'])}")
