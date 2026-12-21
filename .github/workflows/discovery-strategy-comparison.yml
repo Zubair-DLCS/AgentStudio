@@ -38,7 +38,9 @@ jobs:
           STRATEGY: ${{ matrix.strategy }}
         run: |
           set -o pipefail
-          python -u -m benchmarks.discovery_strategy_comparison --review "$REVIEW" --strategy "$STRATEGY" --labels external-labels.csv --output comparison.json | tee comparison.log
+          extra=()
+          if [ "$REVIEW" = "Greca_2023" ]; then extra=(--recovery-only); fi
+          python -u -m benchmarks.discovery_strategy_comparison --review "$REVIEW" --strategy "$STRATEGY" --labels external-labels.csv --output comparison.json "${extra[@]}" | tee comparison.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

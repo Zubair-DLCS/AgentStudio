@@ -53,25 +53,52 @@ def plan(spec, strategy):
     return p
 
 
+def label_scope(counts, recovery_only=False):
+    """Keep the original two-class gate; allow a separately declared recovery-only analysis."""
+    require(counts.get("distinct_doi_included", 0)>0, "No scoreable included DOI labels")
+    excluded=counts.get("distinct_doi_excluded",0)
+    if recovery_only:
+        require(excluded==0, "Recovery-only amendment requires no excluded DOI labels")
+        return "positive_only_recovery"
+    require(excluded>0, "No scoreable external labels")
+    return "two_class_matched_labels"
+
+
+def compare(report, mapping, scope):
+    result=evaluate(report,mapping)
+    if scope=="positive_only_recovery":
+        require(not any(v==0 for v in mapping.values()), "Unexpected negative label in recovery-only analysis")
+        for stage in result["stages"].values():
+            # Precision on a positive-only lookup is not a measurable quantity.
+            stage["precision_among_matched_labels"]=None
+        result["precision_unavailable_reason"]="no_excluded_studies_with_resolvable_dois"
+    else:
+        require(scope=="two_class_matched_labels", "Unknown label scope")
+    return result
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--review", choices=REVIEWS, required=True)
     p.add_argument("--strategy", choices=("original","paired"), required=True)
     p.add_argument("--labels", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--recovery-only", action="store_true", help="Explicit positive-only amendment; do not report precision")
     a = p.parse_args()
     require(not a.output.exists(), "Do not overwrite results")
     spec = REVIEWS[a.review]
     data = a.labels.read_bytes()
     counts, mapping, conflicts = labels_from_csv(data, spec["blob"])
-    require(counts["distinct_doi_included"]>0 and counts["distinct_doi_excluded"]>0, "No scoreable external labels")
+    require(not a.recovery_only or a.review=="Greca_2023", "Recovery-only amendment is restricted to Greca_2023")
+    scope=label_scope(counts,a.recovery_only)
+    print(json.dumps({"label_scope":scope,"label_counts":counts,"label_sha256":sha(data)}),flush=True)
     with httpx.Client(timeout=30, follow_redirects=False, headers={"User-Agent":"AgentStudioResearch/0.4"}) as c:
         report = run(plan(spec,a.strategy), PacedClient(c), metadata_only=True,
                      notify=lambda stage,msg: print(json.dumps({"stage":stage,"message":msg}),flush=True))
     result = {"notice":NOTICE,"review":a.review,"review_doi":spec["review_doi"],"strategy":a.strategy,
               "dataset_commit":DATASET_COMMIT,"label_blob":spec["blob"],"label_sha256":sha(data),
               "label_counts":counts,"conflicting_dois":conflicts,
-              "review_report":report,"comparison":evaluate(report,mapping)}
+              "label_scope":scope,"review_report":report,"comparison":compare(report,mapping,scope)}
     a.output.write_text(json.dumps(result,indent=2,ensure_ascii=False),encoding="utf-8")
     print(json.dumps({k:v for k,v in result.items() if k!="review_report"},ensure_ascii=False),flush=True)
     if not report["execution_complete"]: raise SystemExit(1)

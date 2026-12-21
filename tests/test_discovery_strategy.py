@@ -2,7 +2,7 @@ import copy
 import unittest
 
 from backend.slr import VERSION, VERSION_V2, run, validate_protocol
-from benchmarks.discovery_strategy_comparison import REVIEWS, plan
+from benchmarks.discovery_strategy_comparison import REVIEWS, plan, label_scope, compare
 from test_slr import P, SEED, response, crossref
 
 
@@ -23,6 +23,27 @@ class DiscoveryStrategyTests(unittest.TestCase):
                 self.assertEqual({x["query"] for x in pair},{q["query"]})
                 self.assertEqual({x["field"] for x in pair},{"title","bibliographic"})
                 self.assertEqual(sum(x["rows"] for x in pair),q["rows"])
+
+    def test_positive_only_requires_explicit_amendment_and_abstains_on_precision(self):
+        positive_only={"distinct_doi_included":2,"distinct_doi_excluded":0}
+        with self.assertRaisesRegex(ValueError,"No scoreable external labels"):
+            label_scope(positive_only)
+        scope=label_scope(positive_only,True)
+        self.assertEqual(scope,"positive_only_recovery")
+        report={"draft_status":"not_requested","records":[
+            {"doi":"10.1000/a","status":"retrieval_deferred"},
+            {"doi":"10.1000/unknown","status":"retrieval_deferred"}]}
+        out=compare(report,{"10.1000/a":1,"10.1000/b":1},scope)
+        for stage in out["stages"].values():
+            self.assertEqual(stage["known_included_recovery"],.5)
+            self.assertEqual(stage["unknown_label"],1)
+            self.assertIsNone(stage["precision_among_matched_labels"])
+        self.assertEqual(out["precision_unavailable_reason"],"no_excluded_studies_with_resolvable_dois")
+        with self.assertRaises(ValueError):label_scope({"distinct_doi_included":0},True)
+        both={"distinct_doi_included":1,"distinct_doi_excluded":1}
+        self.assertEqual(label_scope(both),"two_class_matched_labels")
+        with self.assertRaises(ValueError):label_scope(both,True)
+        with self.assertRaises(ValueError):compare(report,{"10.1000/a":1,"10.1000/b":0},scope)
 
     def test_strict_fields_and_duplicate_validation(self):
         p = plan(next(iter(REVIEWS.values())),"paired")

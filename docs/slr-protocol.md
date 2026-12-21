@@ -90,3 +90,18 @@ It measures DOI-identifiable recovery, matched-label precision and unknown
 coverage, rather than treating unknowns as negative. These are public labels
 used only for evaluation, not exhaustive ground truth or a held-out readiness
 test. The original discovery benchmark remains intact.
+
+#### Label-coverage amendment (after run 50853729370)
+
+The initial strict two-class experiment failed in both Greca arms before any
+search because the pinned source has 76 distinct included DOI labels and no
+excluded DOI labels (all 1,312 excluded CSV rows lack a DOI). The original
+failure and four completed arm artifacts remain preserved in run 50853729370.
+Do not replace Greca with a more favorable review. Keep the original strict
+preflight by default. An explicit `--recovery-only` amendment for Greca alone
+measures recovery on its fixed positive DOI subset, but precision is null and
+unmatched results remain unknown. The exact query plans, budget, rules, source
+blob and labels are unchanged. Subsequent runs are a separately identified
+amendment; use the first completed Adamo/Wolters arms as their initial results,
+not whichever repeat produces higher recovery. No pooled precision across
+positive-only and two-class review data is justified.
