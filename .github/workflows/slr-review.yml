@@ -1,0 +1,59 @@
+name: SLR citation and review-packet live smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/slr-review-audit']
+    paths:
+      - 'backend/slr_citations.py'
+      - 'backend/slr_review.py'
+      - 'tests/test_slr_followup.py'
+      - 'benchmarks/slr_quality_example.json'
+      - '.github/workflows/slr-review.yml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      AGENTSTUDIO_PROVIDER: ollama
+      AGENTSTUDIO_MODEL_TIMEOUT: '480'
+      OLLAMA_MODEL: qwen2.5:7b
+      OLLAMA_URL: http://localhost:11434
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Offline protocol and review regression tests
+        run: python -m pytest tests/test_slr.py tests/test_slr_followup.py -q
+      - name: Install live model
+        run: |
+          curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
+          sh /tmp/install-ollama.sh
+          ollama serve > /tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:11434/api/tags; then break; fi
+            sleep 2
+          done
+          ollama pull "$OLLAMA_MODEL"
+          ollama list
+      - name: Generate a fresh SLR ledger and draft
+        run: |
+          set -o pipefail
+          python -u -m benchmarks.slr_smoke --output slr-results.json | tee slr-log.txt
+      - name: Audit citation sufficiency
+        run: python -m backend.slr_citations --input slr-results.json --output citation-audit.json
+      - name: Generate blank independent review packets only
+        if: ${{ always() && hashFiles('slr-results.json') != '' }}
+        run: python -m backend.slr_review packets --report slr-results.json --criteria benchmarks/slr_quality_example.json --output review-packets
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slr-review-smoke
+          path: |
+            slr-results.json
+            slr-log.txt
+            citation-audit.json
+            review-packets/
