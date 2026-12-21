@@ -241,8 +241,10 @@ def counts(report):
             "independently_included_studies": 0, "final_prisma_flow": False}
 
 
-def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_only=False):
+def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_only=False, notify=None):
     validate_protocol(protocol)
+    notify = notify or (lambda *_: None)
+    notify("protocol", "Protocol validated; beginning bounded discovery")
     report = {"protocol": protocol, "protocol_sha256": sha(canonical(protocol)), "notice": NOTICE,
               "started_at": datetime.now(timezone.utc).isoformat(), "commit": os.getenv("GITHUB_SHA"),
               "searches": [], "invalid_identifiers": [], "records": [], "evidence": [],
@@ -262,6 +264,7 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
         identify(doi, {"method": "explicit_doi_seed", "index": i})
     lo, hi = protocol["year_range"]
     for i, q in enumerate(protocol["queries"]):
+        notify("discovery", f"Searching Crossref query {i+1} of {len(protocol['queries'])}")
         params = {"query.bibliographic": q["query"], "rows": q["rows"],
                   "filter": f"from-pub-date:{lo}-01-01,until-pub-date:{hi}-12-31"}
         info = {"database": "Crossref", "params": params, "returned": 0, "reported_total": None,
@@ -284,7 +287,8 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
             info.update(failure(exc))
     report["records"] = list(by_doi.values())
     attempts = 0
-    for row in report["records"]:
+    for i, row in enumerate(report["records"], 1):
+        notify("screening", f"Checking record {i} of {len(report['records'])}")
         try:
             paper = exact_metadata(row["doi"], client)
             row["metadata"] = paper
@@ -299,6 +303,7 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
             row.update(status="retrieval_deferred", reason="metadata_only_or_budget")
             continue
         attempts += 1
+        notify("retrieval", f"Retrieving eligible metadata candidate {attempts} of at most {protocol['max_retrieval']}")
         try:
             doc = retrieval(paper, protocol["research_question"], client,
                             max_passages=protocol["max_passages_per_paper"])
@@ -319,6 +324,7 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
     report["draft_evidence"] = selected
     report["draft_status"] = "not_requested" if metadata_only else "abstained_no_evidence"
     if not metadata_only and selected:
+        notify("synthesis", f"Writing and auditing claims against {len(selected)} selected passages")
         try:
             draft = writer(protocol["research_question"], selected, revise=True)
             require(draft["sources"] == {f"E{i+1}": x for i,x in enumerate(selected)}, "Synthesis source mapping mismatch")
