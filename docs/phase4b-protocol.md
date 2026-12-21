@@ -307,3 +307,32 @@ outside the folder before any live evaluation. A validation failure requires
 investigation. Never change a reviewer label to force a quota. This workflow
 uses the dual-review route. The external annotation route remains available
 through the existing corpus validator.
+
+### Latest independent acquisition audit (2026-12-21)
+
+[Focused run 50817138388](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/50817138388)
+completed its 5 acquisition jobs and separate verification job. All seven
+downloaded artifact ZIP SHA-256 digests matched GitHub; every one of the 100
+unique PDF byte hashes matched, and the separate local Python 3.12.16 / pypdf
+6.21.4 extraction independently reproduced **2,044/2,044** page-text hashes
+and character counts. There were no local extraction failures or PDF hash
+mismatches. Each domain has 20 candidate papers. The 100 evidence JSON files
+also match the authoring worksheet hashes and original paper manifests.
+
+The successful candidates are all from PLOS journals (93 PLOS ONE including
+case variants; 7 across four other PLOS journals). The acquisition ledger
+records 318 failed acquisition attempts in addition to search pre-screen
+exclusions. Topic screening and licensing exceptions still require independent
+review; the convenience publisher restriction is a representativeness limit.
+The intake artifact (ID 17445616673) has 100 blank eligibility decisions and
+500 blank claim-authoring slots, **zero actual independently labelled claims**.
+Archive references: [summary](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/50817138388/artifacts/17446126399)
+and [review intake](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/50817138388/artifacts/17445616673).
+These temporary artifacts expire. Preserve lawful bytes privately before
+expiry; no PDFs or reviewer inputs are committed to this repository.
+
+This result closes the candidate-byte and extraction-integrity checkpoint
+for this snapshot, not independent screening or corpus construction. Next
+requires genuine domain eligibility decisions, authored exact-span claims,
+independent labels (or exact matching external annotations), then freeze
+and repeated live evaluation. No synthetic replacement for these inputs.

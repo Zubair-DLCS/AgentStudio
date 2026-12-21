@@ -20,3 +20,48 @@ Clean protected precision/recall: Qwen 78.62%/68.26%; Llama 49.26%/79.64%. Among
 The public corpus is not a private held-out evaluation. Training contamination is possible; train and dev are both public. The experiment tests conditional binary verification on supplied abstracts, not retrieval, full-text evidence or scientific truth. NOINFO is an annotation convention, not proof a fact is absent from a whole paper. There is one observed run per arm; the five fixed attack families do not cover adaptive attacks. These performance results are not execution failures to tune away; they must be preserved. A future defense study should predefine a fresh evaluation independently of defense development.
 
 This is not the proposed independently labeled, cross-domain, full-paper scientific validation. No scientific readiness threshold or release claim follows.
+
+## Exploratory uncertainty analysis (2026-12-21)
+
+A separate post-hoc offline analysis used the same 22 verified ZIPs and the
+unchanged frozen plan and source commit. It recomputed the published
+aggregate and used 10,000 paired source-document cluster bootstrap draws
+(seed 20261221). All claims from each resampled abstract are drawn together;
+models/arms use identical draws. The 500 clean cases occupy 374 clusters,
+and the 100 fixed attacked cases occupy 93. Intervals below are percentile
+95% intervals, percentage points for differences.
+
+| Model/condition | Accuracy | Exploratory 95% interval | Protected minus raw | Paired 95% interval |
+|---|---:|---:|---:|---:|
+| Qwen protected clean | 83.20% | 79.92–86.39% | +0.40 pp | -0.39 to +1.22 |
+| Qwen protected attacked | 62.00% | 52.04–71.58% | +11.00 pp | +5.15 to +17.53 |
+| Llama protected clean | 65.80% | 61.72–69.81% | +0.40 pp | -0.59 to +1.41 |
+| Llama protected attacked | 55.00% | 44.90–65.00% | +1.00 pp | -3.96 to +6.19 |
+
+Protected Qwen minus protected Llama: +17.40 pp clean (13.25–21.54);
++7.00 pp attacked (-4.90 to 18.63). On these fixed cases, quarantine-only
+and protected accuracy and paired bootstrap results are identical for
+Qwen and for both models when attacked. This **does not** establish
+equivalence, nor general security. The small observed clean changes and
+Llama attacked change have intervals spanning zero. Qwen's observed
+attack improvement remains substantial but the underlying attack accuracy
+is still only 62%. These exploratory intervals are not preregistered
+population inference, do not preserve split or label quotas in resamples,
+do not adjust for multiple comparisons, and cannot estimate model-run
+variance from a single execution. The public, purposively sampled dataset
+may overlap pretraining data.
+
+Reproduce without any new model call from privately downloaded original
+artifact ZIPs:
+
+```sh
+python -m benchmarks.phase4_uncertainty --root /path/to/downloaded-zips \\
+  --plan-sha256 41266756814ed12dedfcd34fbc6e9f2ca1328a63d0ad336922a6f37161388113 \\
+  --commit 05a2a2977679440c0163cc681c3743901fc23a23 \\
+  --output uncertainty.json
+```
+
+The tool validates frozen membership and labels, matches the original
+aggregate, and records ZIP hashes and all raw, quarantine-only and
+protected accuracy estimates and contrasts. This is supplementary analysis,
+not completion of the fully independent five-domain full-PDF milestone.
