@@ -43,7 +43,7 @@ class ReportRequest(BaseModel):
 def provider_status():
     provider = os.getenv("AGENTSTUDIO_PROVIDER", "demo").strip().lower()
     return {"provider":provider, "live_draft_available":provider in {"openai","ollama","groq"},
-            "protocol_version":slr.VERSION, "workspace_version":WORKSPACE_VERSION}
+            "protocol_version":slr.VERSION, "supported_protocol_versions":[slr.VERSION,slr.VERSION_V2], "workspace_version":WORKSPACE_VERSION}
 
 
 @router.get("/config")
@@ -179,7 +179,8 @@ def document(bundle):
         if k!="research_question":write(k+": "+json.dumps(v,ensure_ascii=False))
     heading("Search and screening ledger",1)
     for s in report["searches"]:
-        write(f"{s['database']} · {s['params']['query.bibliographic']} · "
+        key = "query.title" if "query.title" in s["params"] else "query.bibliographic"
+        write(f"{s['database']} · {key}: {s['params'][key]} · "
                           f"{s['status']} · {s['returned']} returned of {s['reported_total']} reported · "
                           f"truncated: {s['truncated']}")
     for k,v in report["prisma"].items():

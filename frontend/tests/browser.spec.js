@@ -75,3 +75,29 @@ test('systematic review guides consent, displays partial search and exports repo
  await page.getByRole('button',{name:'Export Word report'}).click();
  expect((await download).suggestedFilename()).toBe('Systematic_Review_Draft.docx');
 });
+
+test('paired discovery sends equal split and displays exact search fields', async ({page}) => {
+ const version='agentstudio-slr-protocol-v2';
+ await page.route('**/api/research/protocol/config',r=>r.fulfill({json:{
+   provider:'demo',live_draft_available:false,supported_protocol_versions:['agentstudio-slr-protocol-v1',version]}}));
+ await page.route('**/api/research/protocol/run',r=>{
+   const {protocol,metadata_only}=r.request().postDataJSON();
+   expect(metadata_only).toBe(true);
+   expect(protocol.protocol).toBe(version);
+   expect(protocol.queries).toEqual([{query:'Transformer',rows:8,field:'bibliographic'},{query:'Transformer',rows:7,field:'title'}]);
+   const report={protocol,protocol_sha256:'a'.repeat(64),execution_complete:true,draft_status:'not_requested',
+     notice:'Fixture only',searches:protocol.queries.map(q=>({params:{['query.'+q.field]:q.query},status:'completed',returned:0,reported_total:0,truncated:false})),
+     records:[],prisma:{unique_records:0,records_excluded_by_declared_metadata_title_rules:0,reports_retrieved:0,independently_included_studies:0,by_terminal_state:{}},draft_review:null};
+   return r.fulfill({contentType:'application/x-ndjson',body:JSON.stringify({stage:'result',bundle:{report,mode:'metadata_only',report_sha256:'b'.repeat(64)}})+'\n'});
+ });
+ await page.goto('http://127.0.0.1:8000');
+ await page.getByRole('button',{name:'Systematic review',exact:true}).click();
+ await page.getByLabel('Research question').fill('How are transformers evaluated?');
+ await page.getByLabel('Database queries (one per line)').fill('Transformer');
+ await page.getByLabel('Discovery strategy').selectOption('paired');
+ await expect(page.getByText(/2 requests · at most 15 database rows/)).toBeVisible();
+ await page.getByRole('checkbox',{name:/I authorize sending this protocol/}).check();
+ await page.getByRole('button',{name:'Run systematic review'}).click();
+ await expect(page.getByText('Title: Transformer',{exact:true})).toBeVisible();
+ await expect(page.getByText('Bibliographic: Transformer',{exact:true})).toBeVisible();
+});
