@@ -1,0 +1,357 @@
+"""Protocol-driven, auditable preliminary literature review.
+
+A bounded search and model-audited draft are not independent study eligibility,
+quality assessment, exhaustive retrieval, or a scientifically validated SLR.
+"""
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import time
+from email.utils import parsedate_to_datetime
+import unicodedata
+from urllib.parse import quote, urlsplit
+
+import httpx
+
+from backend.autonomous import retrieve, balanced_evidence
+from backend.research import BASE, normalize_doi, record
+from backend.synthesis import synthesize, quarantine_passage
+
+VERSION = "agentstudio-slr-protocol-v1"
+NOTICE = ("Bounded, reproducible preliminary review draft. Search result caps and unavailable full text "
+          "limit recall. Metadata/title screening is not independent full-text eligibility or quality assessment. "
+          "Model-supported claims are not human verified. Source-byte hashes are retrieval snapshots; "
+          "passage hashes identify exact extracted text. PRISMA-style counts describe this run only.")
+STATES = ("metadata_unavailable", "metadata_review_required", "security_review_required",
+          "screen_excluded", "retrieval_deferred", "not_retrieved",
+          "retrieved_without_passages", "fulltext_review_required")
+DOI = re.compile(r"10\.\d{4,9}/[a-z0-9][a-z0-9._()/;:+-]{0,249}")
+HASH = re.compile(r"[0-9a-f]{64}")
+RETRACTION = re.compile(r"\b(?:retracted|withdrawn|retraction|expression of concern)\b", re.I)
+
+
+def require(cond, msg):
+    if not cond:
+        raise ValueError(msg)
+
+
+def sha(data):
+    return hashlib.sha256(data.encode("utf-8") if isinstance(data, str) else data).hexdigest()
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def norm(text):
+    return " ".join(re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold()))
+
+
+def doi_value(value):
+    if not isinstance(value, str):
+        return None
+    d = normalize_doi(value)
+    return d if DOI.fullmatch(d) and ".." not in d and "//" not in d else None
+
+
+def phrase_in(title, phrase):
+    return bool(re.search(r"\b" + re.escape(norm(phrase)) + r"\b", norm(title)))
+
+
+def validate_protocol(p):
+    fields = {"protocol", "research_question", "queries", "seed_dois", "year_range",
+              "eligible_types", "include_title_any", "exclude_title_any", "max_retrieval",
+              "max_passages_per_paper", "max_evidence_passages"}
+    require(isinstance(p, dict) and set(p) == fields and p["protocol"] == VERSION, "Invalid protocol fields/version")
+    require(isinstance(p["research_question"], str) and 5 <= len(p["research_question"].strip()) <= 1500,
+            "Invalid research question")
+    q = p["queries"]
+    require(isinstance(q, list) and len(q) <= 10 and all(isinstance(x, dict) and set(x) == {"query", "rows"}
+                and isinstance(x["query"], str) and 3 <= len(x["query"].strip()) <= 250
+                and type(x["rows"]) is int and 1 <= x["rows"] <= 100 for x in q), "Invalid Crossref queries")
+    require(len({x["query"].strip() for x in q}) == len(q), "Duplicate query")
+    require(sum(x["rows"] for x in q) <= 150, "Total database row budget exceeds 150")
+    seeds = p["seed_dois"]
+    require(isinstance(seeds, list) and len(seeds) <= 20 and all(isinstance(d, str) and doi_value(d) == d for d in seeds)
+            and len(set(seeds)) == len(seeds) and (q or seeds), "Invalid/duplicate or missing explicit DOI seeds")
+    y = p["year_range"]
+    require(isinstance(y, list) and len(y) == 2 and all(type(x) is int for x in y)
+            and 1900 <= y[0] <= y[1] <= 2100, "Invalid year range")
+    typ = p["eligible_types"]
+    require(isinstance(typ, list) and typ and len(set(typ)) == len(typ)
+            and set(typ) <= {"journal-article", "proceedings-article", "posted-content", "preprint", "book-chapter"},
+            "Invalid publication types")
+    for k in ("include_title_any", "exclude_title_any"):
+        a = p[k]
+        require(isinstance(a, list) and len(a) <= 30 and all(isinstance(x, str) and norm(x)
+                and 1 <= len(x) <= 100 for x in a), "Invalid title terms")
+        require(len({norm(x) for x in a}) == len(a), "Duplicate normalized title terms")
+    require(not set(map(norm, p["include_title_any"])) & set(map(norm, p["exclude_title_any"])),
+            "Conflicting title terms")
+    for k, high in (("max_retrieval", 20), ("max_passages_per_paper", 15), ("max_evidence_passages", 40)):
+        require(type(p[k]) is int and 1 <= p[k] <= high, "Invalid budget: " + k)
+    return p
+
+
+def failure(exc):
+    out = {"error_type": type(exc).__name__}
+    if isinstance(exc, httpx.HTTPStatusError):
+        out["http_status"] = exc.response.status_code
+    return out
+
+
+class PacedClient:
+    """Bound retries on transient registry errors; respect Retry-After."""
+    def __init__(self, client, clock=time.monotonic, sleep=time.sleep):
+        self.client, self.clock, self.sleep = client, clock, sleep
+        self.next_request = clock()
+        self.blocked = False
+
+    def get(self, url, **kwargs):
+        if self.blocked:
+            raise TimeoutError("Registry cooldown exceeds run retry budget")
+        for attempt in range(3):
+            self.sleep(max(0, self.next_request-self.clock()))
+            try:
+                response = self.client.get(url, **kwargs)
+            except httpx.TransportError:
+                self.next_request = self.clock() + 2**(attempt+1)
+                if attempt == 2:
+                    raise
+                continue
+            self.next_request = self.clock() + 1
+            if response.status_code not in (408,429,500,502,503,504):
+                return response
+            value = response.headers.get("Retry-After", "")
+            try:
+                wait = int(value) if value.isascii() and value.isdecimal() and len(value) < 12 else (
+                    max(0, parsedate_to_datetime(value).timestamp()-time.time()) if value else 0)
+            except (ValueError, TypeError, OverflowError, OSError):
+                wait = 0
+            delay = max(2**(attempt+1), wait)
+            if delay > 30:
+                # Do not evade an extended server cooldown with subsequent lookups.
+                self.blocked = True
+                raise TimeoutError("Registry requested a cooldown above the run's retry budget")
+            self.next_request = self.clock()+delay
+            if attempt == 2:
+                return response
+
+    def stream(self, *args, **kwargs):
+        return self.client.stream(*args, **kwargs)
+
+
+def exact_metadata(doi, client):
+    """Independent exact registry lookup, not search-hit identity."""
+    if doi.startswith("10.48550/arxiv."):
+        require(re.fullmatch(r"10\.48550/arxiv\.[0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?", doi), "Unsupported arXiv identifier")
+        response = client.get("https://api.datacite.org/dois/" + quote(doi, safe="/"))
+        response.raise_for_status()
+        item = response.json()["data"]["attributes"]
+        paper = {"doi": doi_value(item["doi"]), "title": item["titles"][0]["title"],
+                 "authors": [a.get("name", "") for a in item.get("creators", [])],
+                 "year": item.get("publicationYear"), "source": "DataCite",
+                 "publication_type": "preprint", "registry_update": False}
+    else:
+        response = client.get(BASE + "/works/" + quote(doi, safe="/"))
+        response.raise_for_status()
+        item = response.json()["message"]
+        paper = record(item)
+        paper.update(publication_type=item.get("type"),
+                     registry_update=bool(item.get("update-to") or item.get("updated-by")))
+    require(paper["doi"] == doi and isinstance(paper["title"], str) and paper["title"].strip(), "Registry identity mismatch")
+    paper["metadata_response_sha256"] = sha(response.content)
+    return paper
+
+
+def screen(paper, protocol):
+    title = paper["title"]
+    _, flags = quarantine_passage(title)
+    if flags:
+        return "security_review_required", "explicit_instruction_like_title", flags
+    if RETRACTION.search(title) or paper["registry_update"]:
+        return "metadata_review_required", "possible_retraction_or_registry_update", []
+    year = paper["year"]
+    if type(year) is not int or not paper["publication_type"]:
+        return "metadata_review_required", "missing_year_or_publication_type", []
+    lo, hi = protocol["year_range"]
+    if not lo <= year <= hi:
+        return "screen_excluded", "outside_preregistered_year_range", []
+    if paper["publication_type"] not in protocol["eligible_types"]:
+        return "screen_excluded", "publication_type_not_eligible", []
+    if any(phrase_in(title, t) for t in protocol["exclude_title_any"]):
+        return "screen_excluded", "declared_title_exclusion_term", []
+    if protocol["include_title_any"] and not any(phrase_in(title, t) for t in protocol["include_title_any"]):
+        return "screen_excluded", "missing_declared_title_term", []
+    return None, None, []
+
+
+def collected_evidence(doc, paper, limit):
+    require(doc["doi"] == paper["doi"] and doc["name"] == paper["title"][:300]
+            and isinstance(doc["sha256"], str) and HASH.fullmatch(doc["sha256"]), "Retrieved source identity/hash invalid")
+    u = urlsplit(doc["source_url"])
+    require(u.scheme == "https" and not u.username and not u.password and not u.fragment
+            and u.port in (None, 443) and u.hostname in ("arxiv.org", "www.ebi.ac.uk"), "Unsupported source URL")
+    if paper["doi"].startswith("10.48550/arxiv."):
+        require(doc["source_url"] == "https://arxiv.org/pdf/" + paper["doi"].split("arxiv.",1)[1],
+                "arXiv source route mismatch")
+    else:
+        require(u.hostname == "www.ebi.ac.uk" and not u.query and
+                re.fullmatch(r"/europepmc/webservices/rest/PMC[0-9]+/fullTextXML", u.path),
+                "Europe PMC source route mismatch")
+    require(isinstance(doc["passages"], list) and len(doc["passages"]) <= limit, "Passage budget exceeded")
+    out = []
+    for p in doc["passages"]:
+        text, locator, page = p["passage"], p["locator"], p["page"]
+        require(isinstance(text, str) and text.strip() and len(text) <= 2000
+                and isinstance(locator, str) and locator.strip() and type(page) is int and page >= 1, "Invalid extracted passage")
+        # Authors and arbitrary external metadata are kept out of model payload.
+        _, flags = quarantine_passage(text)
+        require(all(text[f["start"]:f["end"]] == f["text"] for f in flags), "Quarantine offset mismatch")
+        item = {"name": doc["name"], "doi": doc["doi"], "sha256": doc["sha256"], "source_url": doc["source_url"],
+                "page": page, "locator": locator, "passage": text, "passage_sha256": sha(text),
+                "candidate_quarantine": flags}
+        out.append(item)
+    return out
+
+
+def counts(report):
+    rows = report["records"]
+    status = Counter(r["status"] for r in rows)
+    require(all(k in STATES for k in status), "Invalid terminal record state")
+    db = sum(q["returned"] for q in report["searches"])
+    seed = len(report["protocol"]["seed_dois"])
+    invalid = len(report["invalid_identifiers"])
+    duplicate = sum(len(r["origins"])-1 for r in rows)
+    require(db + seed == len(rows) + invalid + duplicate, "Identification counts do not reconcile")
+    sought = status["not_retrieved"] + status["retrieved_without_passages"] + status["fulltext_review_required"]
+    return {"records_identified_database": db, "records_identified_other_methods": seed,
+            "duplicate_records_removed": duplicate, "invalid_identifiers_removed": invalid,
+            "unique_records": len(rows), "by_terminal_state": {s:status[s] for s in STATES},
+            "records_excluded_by_declared_metadata_title_rules": status["screen_excluded"],
+            "reports_sought": sought, "reports_not_retrieved": status["not_retrieved"],
+            "reports_retrieved": sought-status["not_retrieved"],
+            "reports_deferred_by_budget": status["retrieval_deferred"],
+            "full_text_eligibility_pending": status["fulltext_review_required"]+status["retrieved_without_passages"],
+            "independently_included_studies": 0, "final_prisma_flow": False}
+
+
+def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_only=False):
+    validate_protocol(protocol)
+    report = {"protocol": protocol, "protocol_sha256": sha(canonical(protocol)), "notice": NOTICE,
+              "started_at": datetime.now(timezone.utc).isoformat(), "commit": os.getenv("GITHUB_SHA"),
+              "searches": [], "invalid_identifiers": [], "records": [], "evidence": [],
+              "draft_review": None, "execution_complete": False}
+    by_doi = {}
+    def identify(raw, origin):
+        doi = doi_value(raw)
+        if doi is None:
+            report["invalid_identifiers"].append({"origin": origin, "identifier_sha256": sha(canonical(raw))})
+            return
+        if doi not in by_doi:
+            by_doi[doi] = {"doi": doi, "origins": [], "status": None,
+                           "full_text_eligibility": None, "quality_assessment": None}
+        by_doi[doi]["origins"].append(origin)
+    # Explicit seeds first. Database rows are identified separately, then deduplicated.
+    for i, doi in enumerate(protocol["seed_dois"]):
+        identify(doi, {"method": "explicit_doi_seed", "index": i})
+    lo, hi = protocol["year_range"]
+    for i, q in enumerate(protocol["queries"]):
+        params = {"query.bibliographic": q["query"], "rows": q["rows"],
+                  "filter": f"from-pub-date:{lo}-01-01,until-pub-date:{hi}-12-31"}
+        info = {"database": "Crossref", "params": params, "returned": 0, "reported_total": None,
+                "truncated": None, "status": "failed"}
+        report["searches"].append(info)
+        try:
+            r = client.get(BASE + "/works", params=params)
+            r.raise_for_status()
+            msg = r.json()["message"]
+            items = msg["items"]
+            require(isinstance(items, list) and len(items) <= q["rows"]
+                    and all(isinstance(x, dict) for x in items), "Malformed search rows")
+            total = msg["total-results"]
+            require(type(total) is int and total >= len(items), "Malformed total result count")
+            info.update(returned=len(items), reported_total=total, truncated=total > len(items),
+                        response_sha256=sha(r.content), status="completed")
+            for j, item in enumerate(items):
+                identify(item.get("DOI"), {"method": "database", "query_index": i, "row": j})
+        except Exception as exc:
+            info.update(failure(exc))
+    report["records"] = list(by_doi.values())
+    attempts = 0
+    for row in report["records"]:
+        try:
+            paper = exact_metadata(row["doi"], client)
+            row["metadata"] = paper
+            state, reason, flags = screen(paper, protocol)
+            if state:
+                row.update(status=state, reason=reason, title_quarantine=flags)
+                continue
+        except Exception as exc:
+            row.update(status="metadata_unavailable", reason="exact_metadata_lookup_failed", **failure(exc))
+            continue
+        if metadata_only or attempts >= protocol["max_retrieval"]:
+            row.update(status="retrieval_deferred", reason="metadata_only_or_budget")
+            continue
+        attempts += 1
+        try:
+            doc = retrieval(paper, protocol["research_question"], client,
+                            max_passages=protocol["max_passages_per_paper"])
+            if not doc:
+                row.update(status="not_retrieved", reason="no_supported_open_access_route")
+                continue
+            evidence = collected_evidence(doc, paper, protocol["max_passages_per_paper"])
+            row["retrieval"] = {"source_url": doc["source_url"], "source_sha256": doc["sha256"],
+                                "format": doc.get("format"), "candidate_passages": len(evidence)}
+            row.update(status="fulltext_review_required" if evidence else "retrieved_without_passages",
+                       reason="independent_eligibility_and_quality_pending" if evidence else "no_relevant_extractable_passages")
+            report["evidence"].extend(evidence)
+        except Exception as exc:
+            row.update(status="not_retrieved", reason="retrieval_or_validation_failed", **failure(exc))
+    report["prisma"] = counts(report)
+    report["search_complete"] = all(q["status"] == "completed" for q in report["searches"])
+    selected = balanced_evidence(report["evidence"], protocol["max_evidence_passages"])
+    report["draft_evidence"] = selected
+    report["draft_status"] = "not_requested" if metadata_only else "abstained_no_evidence"
+    if not metadata_only and selected:
+        try:
+            draft = writer(protocol["research_question"], selected, revise=True)
+            require(draft["sources"] == {f"E{i+1}": x for i,x in enumerate(selected)}, "Synthesis source mapping mismatch")
+            require(all(c["status"] == "model_supported_not_human_verified" and c["citations"]
+                        and all(i in draft["sources"] for i in c["citations"]) for c in draft["claims"]),
+                    "Invalid claim/citation mapping")
+            report["draft_review"] = draft
+            report["draft_status"] = "model_audited_draft" if draft["claims"] else "abstained_no_supported_claims"
+        except Exception as exc:
+            report["draft_status"] = "synthesis_failed"
+            report["draft_error"] = failure(exc)
+    report["execution_complete"] = report["search_complete"] and report["draft_status"] != "synthesis_failed"
+    report["finished_at"] = datetime.now(timezone.utc).isoformat()
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--protocol", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--metadata-only", action="store_true")
+    args = parser.parse_args()
+    require(args.protocol.stat().st_size <= 64_000, "Protocol too large")
+    p = json.loads(args.protocol.read_bytes())
+    require(args.metadata_only or os.getenv("AGENTSTUDIO_PROVIDER", "demo") != "demo", "Live provider required for review")
+    with httpx.Client(timeout=30, follow_redirects=False, headers={"User-Agent": "AgentStudioResearch/0.2"}) as client:
+        result = run(p, PacedClient(client), metadata_only=args.metadata_only)
+    args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(json.dumps({k:result[k] for k in ("protocol_sha256","search_complete","prisma","draft_status","execution_complete")},
+                     indent=2), flush=True)
+    if not result["execution_complete"]:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
