@@ -200,3 +200,10 @@ supplement: it attempts DOI-bound, openly licensed PDFs across the five
 domains, records exact byte/page hashes and all exclusions, and independently
 verifies the retained artifacts. This is a publisher-restricted acquisition
 pipeline, not completed corpus screening or scientific validation.
+
+### Independent evidence review (Phase 4B)
+
+The [local review coordinator](docs/phase4b-protocol.md#run-the-independent-review-workflow-locally)
+turns screened, human-authored cases into separate reviewer packets, measures
+agreement, isolates disagreements for adjudication and validates the final
+PDF-bound corpus. The tool does not generate reference labels or certify reviewer independence.

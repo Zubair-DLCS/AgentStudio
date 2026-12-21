@@ -255,3 +255,55 @@ freeze; retained historical bytes and recorded hashes are unmodified. This is
 an integrity exclusion, not a scientific outcome adjustment. The cause of
 cross-environment differences remains unresolved. Publisher imbalance persists
 (96/96 PLOS). There was no eligible frozen corpus and no gold annotation.
+
+## Run the independent review workflow locally
+
+Keep the acquisition files, worksheets, annotations and corpus outside the
+repository. Use a private working directory and a new output folder at each
+step. The examples assume the repository is the current directory and the
+private folders are siblings. Use the pypdf version recorded at acquisition.
+
+1. Start with the focused workflow's extracted review intake and matching
+   acquisition folders. In `screening-and-claim-authoring.json`, set
+   `reviewer_id` to a stable pseudonym and `eligibility` to `include` or
+   `exclude`. For inclusion, confirm `full_text_reviewed` as true and fill
+   all five claims with one-based page numbers and zero-based Python string
+   offsets (end exclusive). Use the exact text in the matching evidence JSON.
+   For exclusions record `exclusion_reason`. Retain exclusions and append
+   verified replacement records and matching files before proceeding.
+2. Generate two separate copies of the same cases. Keep the original
+   worksheet and evidence unchanged. Distribute one copy to each independent
+   reviewer through private channels. Never share the other review or model
+   outputs. Identifiers cannot establish human independence by themselves.
+
+```bash
+python -m benchmarks.phase4_reviews packets --intake ../intake --output ../packets
+```
+
+3. Each reviewer fills only the top-level `reviewer_id`,
+   `blind_to_model_outputs` (true only when accurate), and every answer's
+   `label` (SUPPORT, CONTRADICT or NOINFO) and `rationale`. Save the two
+   returned forms as A.json and B.json in a private responses folder.
+   Record agreement before resolving differences.
+
+```bash
+python -m benchmarks.phase4_reviews compare --intake ../intake --first ../responses/A.json --second ../responses/B.json --output ../comparison
+```
+
+4. Inspect `agreement.json` for raw agreement and Cohen's kappa (null if
+   undefined). If generated, send only `third.json` to a distinct adjudicator
+   and collect it using the same rules. Omit the entire --third option when
+   there are no disagreements. Replace the example sampling text with the
+   actual selection method and retain signed originals separately.
+
+```bash
+python -m benchmarks.phase4_reviews freeze --intake ../intake --first ../responses/A.json --second ../responses/B.json --third ../responses/third.json --root ../acquired --sampling "Describe actual selection and replacements here" --output ../corpus
+python -m benchmarks.phase4_cross_domain validate --corpus ../corpus
+```
+
+The coordinator checks the original PDF bytes and re-extracts the evidence
+before publishing the local folder. Preserve the reported manifest digest
+outside the folder before any live evaluation. A validation failure requires
+investigation. Never change a reviewer label to force a quota. This workflow
+uses the dual-review route. The external annotation route remains available
+through the existing corpus validator.
