@@ -1,0 +1,5 @@
+[
+  {"id":"method_description","question":"Is the study method described in sufficient detail to understand how its findings were obtained?"},
+  {"id":"evaluation","question":"Are the evaluated data, experimental conditions and outcome measures clearly specified?"},
+  {"id":"limitations","question":"Are relevant limitations and threats to validity explicitly discussed?"}
+]
