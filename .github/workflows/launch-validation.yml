@@ -1,4 +1,4 @@
-name: Dispatch validation on repair/discovery-http-retries
+name: Dispatch validation on main
 on:
   push:
     branches: ['validation/discovery-pr2']
@@ -18,9 +18,9 @@ jobs:
         run: |
           set -euo pipefail
           repo=Zubair-DLCS/AgentStudio
-          ref='repair/discovery-http-retries'
-          test "$(gh api "repos/$repo/git/ref/heads/$ref" --jq .object.sha)" = '870d073c5267b9aba51b9573dfcc9624d64755ae'
-          for workflow in phase4-candidates; do
+          ref='main'
+          test "$(gh api "repos/$repo/git/ref/heads/$ref" --jq .object.sha)" = '568a089b9fc68368265441a5cfea9e69f92b3b35'
+          for workflow in phase4-scifact live-benchmark multi-paper-benchmark real-world-benchmark phase4-acquire phase4-focused; do
             gh workflow run "$workflow.yml" --repo "$repo" --ref "$ref"
             echo "Dispatched $workflow on $ref"
           done
