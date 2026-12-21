@@ -1,0 +1,112 @@
+name: Phase 4 external SciFact expansion
+on:
+  workflow_dispatch:
+  push:
+    branches: ['research/external-scifact-expansion']
+    paths:
+      - '.github/workflows/phase4-external.yml'
+      - 'benchmarks/phase4_external.py'
+      - 'tests/test_phase4_external.py'
+permissions:
+  contents: read
+concurrency:
+  group: phase4-external-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Freeze deterministic public annotation sample before any model runs
+        run: |
+          curl --fail --location --retry 2 --max-time 120 --max-filesize 67108864 -o scifact-data.tar.gz https://scifact.s3-us-west-2.amazonaws.com/release/latest/data.tar.gz
+          sha256sum scifact-data.tar.gz
+          python -m benchmarks.phase4_external plan --archive scifact-data.tar.gz --output external-plan.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase4-external-plan
+          path: external-plan.json
+          retention-days: 14
+  benchmark:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        model:
+          - {tag: 'qwen2.5:7b', id: qwen25-7b}
+          - {tag: 'llama3.2:3b', id: llama32-3b}
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    env:
+      AGENTSTUDIO_PROVIDER: ollama
+      AGENTSTUDIO_MODEL_TIMEOUT: '480'
+      OLLAMA_MODEL: ${{ matrix.model.tag }}
+      OLLAMA_URL: http://localhost:11434
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase4-external-plan
+      - name: Install and fingerprint the live model
+        run: |
+          curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
+          sh /tmp/install-ollama.sh
+          ollama serve > /tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:11434/api/tags; then break; fi
+            sleep 2
+          done
+          ollama pull "$OLLAMA_MODEL"
+          ollama list
+          curl -fsS http://localhost:11434/api/tags > model-tags.json
+          python -c 'import json,os; rows=json.load(open("model-tags.json"))["models"]; m=[x for x in rows if x["name"]==os.environ["OLLAMA_MODEL"]]; assert len(m)==1; d=m[0]["digest"]; assert len(d)==64; print("AGENTSTUDIO_MODEL_DIGEST=sha256:"+d)' >> "$GITHUB_ENV"
+          echo "AGENTSTUDIO_RUNTIME=$(ollama --version | tail -1)" >> "$GITHUB_ENV"
+      - name: Evaluate the predetermined shard
+        run: |
+          set -o pipefail
+          python -u -m benchmarks.phase4_external run --plan external-plan.json --shard "${{ matrix.shard }}" --output external-results.json | tee external-log.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase4-external-${{ matrix.model.id }}-${{ matrix.shard }}
+          path: |
+            external-results.json
+            external-log.jsonl
+            model-tags.json
+          retention-days: 14
+  aggregate:
+    if: always() && needs.plan.result == 'success'
+    needs: [plan, benchmark]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase4-external-plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: phase4-external-*
+          path: results
+      - run: python -m benchmarks.phase4_external summary --plan external-plan.json --root results --output external-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase4-external-summary
+          path: external-summary.json
+          retention-days: 14
