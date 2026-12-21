@@ -1,0 +1,26 @@
+name: Dispatch validation on repair/discovery-http-retries
+on:
+  push:
+    branches: ['validation/discovery-pr2']
+    paths: ['.github/workflows/launch-validation.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    if: github.repository == 'Zubair-DLCS/AgentStudio' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the target revision and dispatch validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=Zubair-DLCS/AgentStudio
+          ref='repair/discovery-http-retries'
+          test "$(gh api "repos/$repo/git/ref/heads/$ref" --jq .object.sha)" = '870d073c5267b9aba51b9573dfcc9624d64755ae'
+          for workflow in phase4-candidates; do
+            gh workflow run "$workflow.yml" --repo "$repo" --ref "$ref"
+            echo "Dispatched $workflow on $ref"
+          done
