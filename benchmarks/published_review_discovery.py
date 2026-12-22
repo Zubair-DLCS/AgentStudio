@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 
-from backend.slr import VERSION, doi_value, PacedClient, require, run, sha
+from backend.slr import VERSION, CITATION_VERSION, MULTI_VERSION, doi_value, PacedClient, require, run, sha
 
 DATASET_COMMIT = "7efde4a37bed9e8d71f19421b90eae3485184c4d"
 REVIEWS = {
@@ -46,6 +46,21 @@ def protocol(review):
             "year_range":review["years"],"eligible_types":["journal-article","proceedings-article","book-chapter"],
             "include_title_any":review["include"],"exclude_title_any":["systematic review","literature review","mapping study","scoping review"],
             "max_retrieval":1,"max_passages_per_paper":1,"max_evidence_passages":1}
+
+
+def comparison_protocol(review, strategy):
+    """Freeze an equal nominal budget before observing either result."""
+    p = protocol(review)
+    p["protocol"] = MULTI_VERSION
+    p["queries"] = [dict(q, database="Crossref") for q in p["queries"]]
+    if strategy == "citation":
+        p["protocol"] = CITATION_VERSION
+        p["citation_budget"] = 25
+        for q, rows in zip(p["queries"], (17, 17, 16)):
+            q["rows"] = rows
+    else:
+        require(strategy == "database", "Unknown comparison strategy")
+    return p
 
 
 def git_blob(data):
@@ -104,15 +119,20 @@ def evaluate(report, mapping):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--review",choices=REVIEWS,required=True);p.add_argument("--labels",type=Path,required=True)
-    p.add_argument("--output",type=Path,required=True);a=p.parse_args()
+    p.add_argument("--output",type=Path,required=True);p.add_argument("--strategy",choices=["legacy","database","citation"],default="legacy");a=p.parse_args()
     require(not a.output.exists(),"Do not overwrite results")
-    spec=REVIEWS[a.review];data=a.labels.read_bytes()
+    spec=REVIEWS[a.review]
+    plan = protocol(spec) if a.strategy == "legacy" else comparison_protocol(spec, a.strategy)
+    with httpx.Client(timeout=30,follow_redirects=False,headers={"User-Agent":"AgentStudioResearch/0.3"}) as c:
+        report=run(plan,PacedClient(c),metadata_only=True,
+                   notify=lambda stage,msg:print(json.dumps({"stage":stage,"message":msg}),flush=True))
+    # Labels are opened only after the retrieval engine has completed.
+    data=a.labels.read_bytes()
     counts,mapping,conflicts=labels_from_csv(data,spec["blob"])
     require(counts["distinct_doi_included"]>0 and counts["distinct_doi_excluded"]>0,"No scoreable external labels")
-    with httpx.Client(timeout=30,follow_redirects=False,headers={"User-Agent":"AgentStudioResearch/0.3"}) as c:
-        report=run(protocol(spec),PacedClient(c),metadata_only=True,
-                   notify=lambda stage,msg:print(json.dumps({"stage":stage,"message":msg}),flush=True))
-    result={"notice":NOTICE,"review":a.review,"review_doi":spec["review_doi"],
+    result={"strategy":a.strategy,"target_review_used_as_anchor":any(
+                a["doi"]==spec["review_doi"] for a in report.get("citation_expansion",{}).get("anchors",[])),
+            "notice":NOTICE,"review":a.review,"review_doi":spec["review_doi"],
             "dataset_commit":DATASET_COMMIT,"label_blob":spec["blob"],"label_sha256":sha(data),
             "label_counts":counts,"conflicting_dois":conflicts,
             "review_report":report,"comparison":evaluate(report,mapping)}

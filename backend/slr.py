@@ -24,6 +24,7 @@ from backend.synthesis import synthesize, quarantine_passage
 
 VERSION = "agentstudio-slr-protocol-v1"
 MULTI_VERSION = "agentstudio-slr-protocol-v2"
+CITATION_VERSION = "agentstudio-slr-protocol-v3"
 DATABASES = ("Crossref", "Europe PMC", "OpenAlex")
 NOTICE = ("Bounded, reproducible preliminary review draft. Search result caps and unavailable full text "
           "limit recall. Metadata/title screening is not independent full-text eligibility or quality assessment. "
@@ -69,7 +70,9 @@ def validate_protocol(p):
     fields = {"protocol", "research_question", "queries", "seed_dois", "year_range",
               "eligible_types", "include_title_any", "exclude_title_any", "max_retrieval",
               "max_passages_per_paper", "max_evidence_passages"}
-    require(isinstance(p, dict) and set(p) == fields and p["protocol"] in (VERSION, MULTI_VERSION), "Invalid protocol fields/version")
+    if isinstance(p, dict) and p.get("protocol") == CITATION_VERSION:
+        fields.add("citation_budget")
+    require(isinstance(p, dict) and set(p) == fields and p["protocol"] in (VERSION, MULTI_VERSION, CITATION_VERSION), "Invalid protocol fields/version")
     require(isinstance(p["research_question"], str) and 5 <= len(p["research_question"].strip()) <= 1500,
             "Invalid research question")
     q = p["queries"]
@@ -79,7 +82,9 @@ def validate_protocol(p):
                 and isinstance(x["query"], str) and 3 <= len(x["query"].strip()) <= 250
                 and type(x["rows"]) is int and 1 <= x["rows"] <= 100 for x in q), "Invalid scholarly database queries")
     require(len({(x.get("database","Crossref"),x["query"].strip()) for x in q}) == len(q), "Duplicate query")
-    require(sum(x["rows"] for x in q) <= 150, "Total database row budget exceeds 150")
+    citations = p.get("citation_budget", 0)
+    require(type(citations) is int and 0 <= citations <= 50, "Invalid citation budget (0–50)")
+    require(sum(x["rows"] for x in q) + citations <= 150, "Total database and citation row budget exceeds 150")
     seeds = p["seed_dois"]
     require(isinstance(seeds, list) and len(seeds) <= 20 and all(isinstance(d, str) and doi_value(d) == d for d in seeds)
             and len(set(seeds)) == len(seeds) and (q or seeds), "Invalid/duplicate or missing explicit DOI seeds")
@@ -150,7 +155,7 @@ class PacedClient:
         return self.client.stream(*args, **kwargs)
 
 
-def exact_metadata(doi, client):
+def exact_metadata(doi, client, reference_sink=None):
     """Independent exact registry lookup, not search-hit identity."""
     if doi.startswith("10.48550/arxiv."):
         require(re.fullmatch(r"10\.48550/arxiv\.[0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?", doi), "Unsupported arXiv identifier")
@@ -170,6 +175,13 @@ def exact_metadata(doi, client):
                      registry_update=bool(item.get("update-to") or item.get("updated-by")))
     require(paper["doi"] == doi and isinstance(paper["title"], str) and paper["title"].strip(), "Registry identity mismatch")
     paper["metadata_response_sha256"] = sha(response.content)
+    if reference_sink is not None and paper["source"] == "Crossref":
+        refs = item.get("reference")
+        if isinstance(refs, list):
+            # Bound local processing and never send untrusted titles to a model.
+            reference_sink[doi] = (len(refs), [(i, doi_value(r.get("DOI")),
+                r.get("article-title", "")[:500] if isinstance(r.get("article-title"), str) else "")
+                for i, r in enumerate(refs[:300]) if isinstance(r, dict)])
     return paper
 
 
@@ -230,11 +242,29 @@ def counts(report):
     require(all(k in STATES for k in status), "Invalid terminal record state")
     db = sum(q["returned"] for q in report["searches"])
     seed = len(report["protocol"]["seed_dois"])
+    citation_rows = sum(o["method"] == "backward_citation" for r in rows for o in r["origins"])
+    if report["protocol"]["protocol"] == CITATION_VERSION:
+        expansion = report["citation_expansion"]
+        require(citation_rows == expansion["selected"] <= report["protocol"]["citation_budget"],
+                "Citation identification counts do not reconcile")
+        by_doi = {r["doi"]: r for r in rows}
+        anchors = {a["doi"] for a in expansion["anchors"]}
+        for row in rows:
+            for origin in row["origins"]:
+                if origin["method"] == "backward_citation":
+                    anchor = by_doi.get(origin["anchor_doi"], {})
+                    require(origin["anchor_doi"] in anchors and origin["anchor_doi"] != row["doi"]
+                            and any(o["method"] in ("database", "explicit_doi_seed") for o in anchor.get("origins", []))
+                            and origin["anchor_metadata_sha256"] == anchor.get("metadata", {}).get("metadata_response_sha256")
+                            and type(origin["reference_index"]) is int and 0 <= origin["reference_index"] < 300,
+                            "Invalid citation provenance")
+    else:
+        require(citation_rows == 0, "Unexpected citation origins")
     invalid = len(report["invalid_identifiers"])
     duplicate = sum(len(r["origins"])-1 for r in rows)
-    require(db + seed == len(rows) + invalid + duplicate, "Identification counts do not reconcile")
+    require(db + seed + citation_rows == len(rows) + invalid + duplicate, "Identification counts do not reconcile")
     sought = status["not_retrieved"] + status["retrieved_without_passages"] + status["fulltext_review_required"]
-    return {"records_identified_database": db, "records_identified_other_methods": seed,
+    return {"records_identified_database": db, "records_identified_other_methods": seed + citation_rows,
             "duplicate_records_removed": duplicate, "invalid_identifiers_removed": invalid,
             "unique_records": len(rows), "by_terminal_state": {s:status[s] for s in STATES},
             "records_excluded_by_declared_metadata_title_rules": status["screen_excluded"],
@@ -267,6 +297,85 @@ def search_rows(database, response):
     if database == "Europe PMC":
         return body["resultList"]["result"],body["hitCount"],"doi"
     return body["results"],body["meta"]["count"],"doi"
+
+
+STOPWORDS = frozenset("a an and are as at be by for from how in into is it of on or that the their to using was were what which with".split())
+
+
+def title_priority(title, protocol):
+    """Deterministic lexical priority, not a relevance or eligibility decision."""
+    def tokens(s):
+        return {w[:-1] if len(w) > 4 and w.endswith("s") else w
+                for w in norm(s).split() if len(w) >= 3 and w not in STOPWORDS}
+    terms = tokens(protocol["research_question"] + " " + " ".join(q["query"] for q in protocol["queries"]))
+    return (sum(phrase_in(title, p) for p in protocol["include_title_any"]),
+            len(tokens(title) & terms))
+
+
+def expand_citations(protocol, rows, metadata, refs, identify, notify):
+    """Single-hop, bounded expansion of verified, eligible metadata anchors.
+
+    Unknown-reference titles remain eligible for discovery; exact registry
+    checks and the same declared screening rules apply to every added DOI.
+    """
+    budget = protocol["citation_budget"]
+    audit = {"method": "ranked_single_hop_crossref_references", "budget": budget,
+             "selected": 0, "anchors": [], "duplicate_or_existing": 0,
+             "missing_or_invalid_doi": 0, "unsafe_title": 0,
+             "eligible_anchors_with_references": 0}
+    if not budget:
+        return audit
+    known = {r["doi"] for r in rows}
+    ranked = []
+    for i, row in enumerate(rows):
+        d = row["doi"]
+        if d not in refs or d not in metadata or not isinstance(metadata[d], dict):
+            continue
+        paper = metadata[d]
+        state, _, _ = screen(paper, protocol)
+        if state is not None or not refs[d][1]:
+            continue
+        score = title_priority(paper["title"], protocol)
+        ranked.append((-score[0], -score[1], i, d))
+    ranked.sort()
+    audit["eligible_anchors_with_references"] = len(ranked)
+    lanes = []
+    for _, _, _, anchor in ranked[:8]:
+        total, available = refs[anchor]
+        audit["anchors"].append({"doi": anchor, "reference_count": total,
+                                 "inspected": min(total,300),
+                                 "metadata_sha256": metadata[anchor]["metadata_response_sha256"]})
+        options = []
+        for i, doi, title in available:
+            if not doi:
+                audit["missing_or_invalid_doi"] += 1
+            elif doi in known:
+                audit["duplicate_or_existing"] += 1
+            elif quarantine_passage(title)[1]:
+                audit["unsafe_title"] += 1
+            else:
+                score = title_priority(title, protocol)
+                options.append((-score[0], -score[1], i, doi))
+        lanes.append((anchor, iter(sorted(options))))
+    notify("discovery", f"Citation expansion: up to {budget} new DOIs from {len(lanes)} verified anchors")
+    while lanes and audit["selected"] < budget:
+        remaining = []
+        for anchor, lane in lanes:
+            for _, _, i, doi in lane:
+                if doi in known:
+                    audit["duplicate_or_existing"] += 1
+                    continue
+                identify(doi, {"method": "backward_citation", "anchor_doi": anchor,
+                               "anchor_metadata_sha256": metadata[anchor]["metadata_response_sha256"],
+                               "reference_index": i})
+                known.add(doi)
+                audit["selected"] += 1
+                remaining.append((anchor, lane))
+                break
+            if audit["selected"] >= budget:
+                break
+        lanes = remaining
+    return audit
 
 
 def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_only=False, notify=None):
@@ -316,7 +425,7 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
         except Exception as exc:
             info.update(failure(exc))
     report["records"] = list(by_doi.values())
-    if protocol["protocol"] == MULTI_VERSION:
+    if protocol["protocol"] in (MULTI_VERSION, CITATION_VERSION):
         # Interleave search lanes by best returned rank; explicit seeds remain
         # first. This reduces first-database bias within the retrieval budget.
         def rank(row):
@@ -324,11 +433,41 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
                 return (-1,min(o["index"] for o in row["origins"] if o["method"]=="explicit_doi_seed"),0)
             return min((o["row"],o["query_index"],1) for o in row["origins"])
         report["records"].sort(key=rank)
+    metadata_cache = {}
+    if protocol["protocol"] == CITATION_VERSION:
+        refs = {}
+        # Resolve first-stage identities before choosing expansion anchors.
+        for i, row in enumerate(report["records"], 1):
+            notify("screening", f"Verifying discovery record {i} of {len(report['records'])}")
+            try:
+                metadata_cache[row["doi"]] = exact_metadata(row["doi"], client, refs)
+            except Exception as exc:
+                metadata_cache[row["doi"]] = exc
+        report["citation_expansion"] = expand_citations(protocol, report["records"], metadata_cache, refs, identify, notify)
+        # New records follow the original lane order until verified below.
+        report["records"].extend(r for d,r in by_doi.items() if d not in metadata_cache)
+        for row in report["records"]:
+            if row["doi"] not in metadata_cache:
+                try:
+                    metadata_cache[row["doi"]] = exact_metadata(row["doi"], client)
+                except Exception as exc:
+                    metadata_cache[row["doi"]] = exc
+        def retrieval_rank(row):
+            paper = metadata_cache[row["doi"]]
+            seed = any(o["method"] == "explicit_doi_seed" for o in row["origins"])
+            score = title_priority(paper["title"], protocol) if isinstance(paper, dict) else (-1,-1)
+            return (not seed, -score[0], -score[1])
+        report["records"].sort(key=retrieval_rank)
     attempts = 0
     for i, row in enumerate(report["records"], 1):
         notify("screening", f"Checking record {i} of {len(report['records'])}")
         try:
-            paper = exact_metadata(row["doi"], client)
+            if row["doi"] in metadata_cache:
+                paper = metadata_cache[row["doi"]]
+                if isinstance(paper, Exception):
+                    raise paper
+            else:
+                paper = exact_metadata(row["doi"], client)
             row["metadata"] = paper
             state, reason, flags = screen(paper, protocol)
             if state:
