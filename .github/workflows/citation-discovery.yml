@@ -1,0 +1,63 @@
+name: Equal-budget citation discovery experiment
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/citation-discovery']
+    paths:
+      - 'backend/slr.py'
+      - 'benchmarks/published_review_discovery.py'
+      - '.github/workflows/citation-discovery.yml'
+permissions:
+  contents: read
+jobs:
+  discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        review: [Abgaz_2023, Lewowski_2021, Brons_2024]
+        strategy: [database, citation]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_citation_discovery.py tests/test_published_review_discovery.py
+      - name: Download pinned external labels
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: curl -fLsS --retry 2 "https://raw.githubusercontent.com/asreview/synergy-dataset/7efde4a37bed9e8d71f19421b90eae3485184c4d/datasets/$REVIEW/${REVIEW}_ids.csv" -o external-labels.csv
+      - name: Run live comparison
+        env:
+          REVIEW: ${{ matrix.review }}
+          STRATEGY: ${{ matrix.strategy }}
+        run: |
+          set -o pipefail
+          python -u -m benchmarks.published_review_discovery --review "$REVIEW" --strategy "$STRATEGY" --labels external-labels.csv --output discovery-results.json | tee discovery.log
+      - name: Record scientific outcome
+        if: always()
+        run: |
+          if [ -f discovery-results.json ]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          r=json.load(open("discovery-results.json"))
+          p=r["review_report"]
+          print(f"### {r['review']} — {r['strategy']}")
+          print("Target review used as reference anchor:",r["target_review_used_as_anchor"])
+          print("Actual database rows:", p["prisma"]["records_identified_database"])
+          print("Citation expansion:",p.get("citation_expansion",{}).get("selected",0))
+          print("DOI-identifiable included studies:",r["label_counts"]["distinct_doi_included"])
+          print("| Stage | Known included | Known excluded | Unknown |\n|---|---:|---:|---:|")
+          for k,s in r["comparison"]["stages"].items():
+              print(f"| {k} | {s['known_included']} | {s['known_excluded']} | {s['unknown_label']} |")
+          PY
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: citation-discovery-${{ matrix.review }}-${{ matrix.strategy }}
+          path: |
+            discovery-results.json
+            discovery.log

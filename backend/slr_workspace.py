@@ -303,6 +303,10 @@ def document(bundle):
         write(f"{s['database']} · {s['params'].get('query.bibliographic') or s['params'].get('search') or s['params'].get('query')} · "
                           f"{s['status']} · {s['returned']} returned of {s['reported_total']} reported · "
                           f"truncated: {s['truncated']}")
+    if "citation_expansion" in report:
+        expansion = report["citation_expansion"]
+        write(f"Experimental backward citation discovery: {expansion['selected']} of {expansion['budget']} DOI candidates "
+              f"from {len(expansion['anchors'])} verified anchors; not exhaustive.")
     for k,v in report["prisma"].items():
         if isinstance(v,dict):
             for a,b in v.items():write(f"{a.replace('_',' ')}: {b}")
@@ -310,6 +314,10 @@ def document(bundle):
     for r in report["records"]:
         write(f"{r['doi']} · {r.get('metadata',{}).get('title','Metadata unavailable')} · "
                           f"{r['status']} · {r.get('reason','')}")
+        for origin in r["origins"]:
+            if origin["method"] == "backward_citation":
+                write(f"Backward citation anchor: {origin['anchor_doi']} · reference index: {origin['reference_index']} · "
+                      f"anchor metadata SHA-256: {origin['anchor_metadata_sha256']}")
     draft=report["draft_review"]
     heading("Evidence-grounded draft",1)
     if not draft or not draft["claims"]:

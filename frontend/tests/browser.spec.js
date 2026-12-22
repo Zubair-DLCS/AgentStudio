@@ -115,3 +115,27 @@ test('durable systematic review reconnects after refresh and deletes session', a
  await expect(page.getByText(/Saved review session/)).toHaveCount(0);
  expect(deleted).toBe(true);
 });
+
+test('citation budget is opt-in and transmitted as protocol v3', async ({page}) => {
+ await page.route('**/api/research/protocol/config',r=>r.fulfill({json:{provider:'demo',live_draft_available:false,durable_sessions:false}}));
+ let received=false;
+ await page.route('**/api/research/protocol/run',r=>{
+    const p=r.request().postDataJSON().protocol;
+    expect(p.protocol).toBe('agentstudio-slr-protocol-v3');
+    expect(p.citation_budget).toBe(25);
+    expect(p.queries).toEqual([{database:'Crossref',query:'transformer',rows:15}]);
+    received=true;
+    return r.fulfill({contentType:'application/x-ndjson',body:JSON.stringify({stage:'error',message:'Fixture stop'})+'\n'});
+ });
+ await page.goto('http://127.0.0.1:8000');
+ await page.getByRole('button',{name:'Systematic review',exact:true}).click();
+ await page.getByLabel('Research question').fill('Evaluate transformer evidence.');
+ await page.getByLabel('Database queries (one per line)').fill('transformer');
+ const budget=page.getByLabel('Backward citation discovery budget (experimental)');
+ await expect(budget).toHaveValue('0');
+ await budget.fill('25');
+ await expect(page.getByText(/at most 40 combined database and citation rows/)).toBeVisible();
+ await page.getByRole('checkbox',{name:/I authorize sending this protocol/}).check();
+ await page.getByRole('button',{name:'Run systematic review'}).click();
+ await expect.poll(()=>received).toBe(true);
+});

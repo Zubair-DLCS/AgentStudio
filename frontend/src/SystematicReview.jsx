@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 
-const version='agentstudio-slr-protocol-v1',multiVersion='agentstudio-slr-protocol-v2';
+const version='agentstudio-slr-protocol-v1',multiVersion='agentstudio-slr-protocol-v2',citationVersion='agentstudio-slr-protocol-v3';
 const sessionKey='agentstudio.review.session';
 const publicationTypes=['journal-article','proceedings-article','posted-content','preprint','book-chapter'];
 const stateNames={
@@ -17,6 +17,7 @@ const stageNames={protocol:'Protocol',discovery:'Discovery',screening:'Screening
 
 export default function SystematicReview(){
  const [question,Q]=useState(''),[queries,QS]=useState(''),[seeds,S]=useState('');
+ const [citationBudget,CB]=useState(0);
  const [rows,R]=useState(15),[start,Y0]=useState(2015),[end,Y1]=useState(new Date().getFullYear());
  const [include,I]=useState(''),[exclude,X]=useState(''),[types,T]=useState(publicationTypes.slice(0,4));
  const [retrieval,RT]=useState(8),[passages,P]=useState(5),[selected,SE]=useState(24);
@@ -80,8 +81,9 @@ export default function SystematicReview(){
  useEffect(()=>{let active=true;fetch('/api/research/protocol/config').then(r=>{if(!r.ok)throw Error('Could not load model configuration');return r.json();}).then(c=>{if(active){CFG(c);MO(!c.live_draft_available);}}).catch(e=>{if(active)ERR(e.message);});return()=>{active=false;};},[]);
  function protocol(){
    const search=lines(queries);if(!search.length&&!lines(seeds).length)search.push(question.trim().slice(0,250));
-   const multi=databases.length!==1||databases[0]!=='Crossref';
-   return {protocol:multi?multiVersion:version,research_question:question.trim(),queries:search.flatMap(query=>databases.map(database=>({query,rows:Number(rows),...(multi?{database}:{})}))),seed_dois:lines(seeds).map(d=>d.replace(/^https:\/\/doi\.org\//i,'').toLowerCase()),
+   const citation=Number(citationBudget)>0;
+   const multi=citation||databases.length!==1||databases[0]!=='Crossref';
+   return {protocol:citation?citationVersion:multi?multiVersion:version,...(citation?{citation_budget:Number(citationBudget)}:{}),research_question:question.trim(),queries:search.flatMap(query=>databases.map(database=>({query,rows:Number(rows),...(multi?{database}:{})}))),seed_dois:lines(seeds).map(d=>d.replace(/^https:\/\/doi\.org\//i,'').toLowerCase()),
      year_range:[Number(start),Number(end)],eligible_types:types,include_title_any:lines(include),exclude_title_any:lines(exclude),
      max_retrieval:Number(retrieval),max_passages_per_paper:Number(passages),max_evidence_passages:Number(selected)};
  }
@@ -90,7 +92,8 @@ export default function SystematicReview(){
    try{
      if(!consent)throw Error('Authorize external processing first.');
      const p=protocol();
-     if(p.queries.length>10||p.queries.length*Number(rows)>150)throw Error('At most 10 queries and 150 returned rows in total.');
+     if(p.queries.length>10||p.queries.length*Number(rows)+Number(citationBudget)>150)throw Error('At most 10 queries and 150 combined database and citation rows.');
+     if(!Number.isInteger(Number(citationBudget))||Number(citationBudget)<0||Number(citationBudget)>50)throw Error('Citation budget must be an integer from 0 to 50.');
      if(config?.durable_sessions){
        const r=await fetch('/api/research/protocol/sessions',{method:'POST',headers,body:JSON.stringify({protocol:p,metadata_only:metadataOnly,allow_external:consent})});
        const data=await r.json();if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'Could not start saved review');
@@ -134,7 +137,8 @@ export default function SystematicReview(){
        </>}
        <div className="slr-pair"><label>From year<input type="number" min="1900" max="2100" value={start} onChange={e=>Y0(e.target.value)}/></label><label>To year<input type="number" min="1900" max="2100" value={end} onChange={e=>Y1(e.target.value)}/></label></div>
        <label>Results per query<input type="number" min="1" max="100" value={rows} onChange={e=>R(e.target.value)}/></label>
-       <p className="slr-muted">{actualQueries.length} queries · at most {actualQueries.length*Number(rows)} database rows (limit 150).</p>
+       <label>Backward citation discovery budget (experimental)<input type="number" min="0" max="50" value={citationBudget} onChange={e=>CB(e.target.value)}/></label>
+       <p className="slr-muted">{actualQueries.length} queries · at most {actualQueries.length*Number(rows)+Number(citationBudget)} combined database and citation rows (limit 150). Zero disables citation expansion.</p>
        <details><summary>Eligibility and retrieval settings</summary>
          <label>Seed DOIs (one per line)<textarea value={seeds} onChange={e=>S(e.target.value)} placeholder="10.48550/arxiv.1706.03762"/></label>
          <label>Include any title term (one per line)<textarea value={include} onChange={e=>I(e.target.value)} placeholder="Leave blank to avoid mandatory title matching"/></label>
@@ -169,10 +173,10 @@ export default function SystematicReview(){
          <button disabled={exporting} onClick={()=>exportFile('ledger','Canonical_Review_Ledger.json')}>Download canonical ledger</button>
          <button disabled={exporting||!retrievalCandidates} onClick={()=>exportFile('packets','Independent_Review_Packets.zip')}>Blank reviewer packets</button>
        </div><details><summary>Protocol and report fingerprints</summary><pre>{JSON.stringify(report.protocol,null,2)}</pre><p>Protocol SHA-256: {report.protocol_sha256}</p><p>Report SHA-256: {bundle.report_sha256}</p></details></div>
-       <div className="slr-panel"><h3>Search coverage</h3>{report.searches.length===0&&<p>Explicit seed DOIs only; no database search.</p>}{report.searches.map((s,i)=><article key={i}><strong>{s.database||'Crossref'} · {s.params['query.bibliographic']||s.params.search||s.params.query}</strong><p>{s.status} · {s.returned} returned / {s.reported_total??'unknown'} reported matches</p>{s.truncated&&<p className="slr-warning">Search capped; not exhaustive.</p>}</article>)}</div>
+       <div className="slr-panel"><h3>Search coverage</h3>{report.citation_expansion&&<p>Backward citation discovery: {report.citation_expansion.selected} new DOI candidates of {report.citation_expansion.budget} requested, from {report.citation_expansion.anchors.length} verified anchors. References without eligible identifiers or titles may be missed.</p>}{report.searches.length===0&&<p>Explicit seed DOIs only; no database search.</p>}{report.searches.map((s,i)=><article key={i}><strong>{s.database||'Crossref'} · {s.params['query.bibliographic']||s.params.search||s.params.query}</strong><p>{s.status} · {s.returned} returned / {s.reported_total??'unknown'} reported matches</p>{s.truncated&&<p className="slr-warning">Search capped; not exhaustive.</p>}</article>)}</div>
        <div className="slr-panel"><h3>Screening and retrieval ledger</h3><p>Independent full-text decisions: {counts.independently_included_studies}. Metadata rules are preliminary, not expert screening.</p>
        <label>Filter records<select value={filter} onChange={e=>F(e.target.value)}><option value="all">All records ({counts.unique_records})</option>{Object.entries(counts.by_terminal_state).filter(([,v])=>v).map(([s,v])=><option key={s} value={s}>{stateText(s)} ({v})</option>)}</select></label>
-       {report.records.filter(r=>filter==='all'||r.status===filter).map(r=><article key={r.doi}><strong>{r.metadata?.title??r.doi}</strong><p><a href={'https://doi.org/'+encodeURI(r.doi)} target="_blank" rel="noreferrer">{r.doi}</a> · {r.metadata?.year??'Unknown year'}</p><span className="slr-tag">{stateText(r.status)}</span><p>{stateText(r.reason)}</p>{r.retrieval&&<details><summary>Retrieved source and fingerprint</summary><p>{r.retrieval.format} · {r.retrieval.candidate_passages} passages</p><p>{r.retrieval.source_url}</p><pre>{r.retrieval.source_sha256}</pre></details>}</article>)}</div>
+       {report.records.filter(r=>filter==='all'||r.status===filter).map(r=><article key={r.doi}><strong>{r.metadata?.title??r.doi}</strong><p><a href={'https://doi.org/'+encodeURI(r.doi)} target="_blank" rel="noreferrer">{r.doi}</a> · {r.metadata?.year??'Unknown year'}</p>{r.origins?.filter(o=>o.method==='backward_citation').map(o=><p key={o.anchor_doi}>Cited by verified anchor: {o.anchor_doi} (reference {o.reference_index+1})</p>)}<span className="slr-tag">{stateText(r.status)}</span><p>{stateText(r.reason)}</p>{r.retrieval&&<details><summary>Retrieved source and fingerprint</summary><p>{r.retrieval.format} · {r.retrieval.candidate_passages} passages</p><p>{r.retrieval.source_url}</p><pre>{r.retrieval.source_sha256}</pre></details>}</article>)}</div>
        {retrievalCandidates>0&&<div className="slr-panel"><h3>Independent reviewer coordination</h3>
          <p>Use the blank packets above. Upload two separately completed human reviewer JSON files. Decisions are declared, not authenticated; no packet is sent to a model.</p>
          <label>Reviewer A JSON<input type="file" accept=".json,application/json" onChange={e=>loadPacket(0,e.target.files[0])}/></label>

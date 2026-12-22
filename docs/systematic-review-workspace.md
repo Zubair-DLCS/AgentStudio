@@ -26,3 +26,33 @@ The separate **Published review discovery evaluation** compares current bounded 
 The original final-inclusion labels are never sent to search or used to select queries or alter the measured outputs. The predeclared three 25-row Crossref queries, time windows and conservative title rules are a new bounded baseline, not replicas of the original search/full-text eligibility criteria. No gold labels are used for generation. Score exact DOI matches only; separate known included recovery, precision among matched labels, match coverage and unlabelled returned records. Missing DOI labels are not false negatives for the DOI-resolvable denominator; do not extrapolate measured recovery to all original papers or precision to unknown discoveries. The source CSVs include records without DOI identifiers: 19 of 33 included rows for Abgaz, 5 of 46 for Lewowski, and 32 of 39 for Brons. Thus the only defensible known-included denominators are 14, 41 and 7, respectively. No outcome-based sample replacement, accuracy threshold, or auto-tuning.
 
 This additional external check evaluates discovery and preliminary screening, not claim entailment on original full PDFs or the complete final synthesis. It does not remove the separate need for genuinely independent full-text gold in the five-domain experiment. It is possible to continue engineering a usable expert system while reporting that scientific limitation.
+
+### Experimental ranked citation discovery (protocol v3)
+
+The optional `agentstudio-slr-protocol-v3` protocol adds a `citation_budget`
+(integer 0–50). Database rows plus citation candidates must total at most 150;
+explicit DOI seeds retain their separate cap of 20. Set the budget to zero to
+disable citation expansion. V1 and v2 remain unchanged. The browser exposes
+this as an opt-in setting; a live model is not required.
+
+One backward citation hop uses the registry-verified Crossref reference lists
+of at most eight preliminarily eligible, lexically ranked discovery records.
+It inspects at most 300 references per anchor, skips unusable DOIs and unsafe
+reference titles, ranks by declared title-term and query-token overlap, and
+interleaves anchors. An absent reference title is not an exclusion. Each
+new DOI is independently resolved, and the same preliminary screening rules
+apply. The ledger records the anchor DOI, metadata response SHA-256, and
+zero-based reference index; actual selected counts and underfill are visible.
+This is not exhaustive citation chasing or independent eligibility assessment.
+Results depend on deposited reference coverage and may be biased toward highly
+cited, older records. Title affinity prioritizes retrieval, not final inclusion.
+
+The Equal-budget citation discovery experiment compares 75 Crossref database
+rows with 50 Crossref rows (17/17/16) plus 25 citation candidates on the
+same three pinned public SYNERGY sets, without DOI seeds. Labels are opened
+after execution; target-review anchor use is reported as a contamination flag.
+Unknown labels remain unknown. Actual row counts, known included recovery,
+retention after title rules, and label match coverage are reported. This
+reuses previously inspected datasets, so it is an exploratory comparison,
+not independent held-out scientific validation. Do not claim improvement
+until measured; neither arm is exhaustive.
