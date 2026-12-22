@@ -1,0 +1,105 @@
+name: PR10 main validation launcher
+on:
+  push:
+    branches: ['validation/pr10-main']
+    paths: ['.github/workflows/validate-pr10-main.yml']
+permissions:
+  contents: read
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET_SHA: 467cb1ad3a6a0e3c02cec7a7373873415929bce9
+    steps:
+      - name: Dispatch all remaining main workflows
+        run: |
+          set -eu
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$TARGET_SHA"
+          failures=0
+          for workflow in live-benchmark.yml phase4-acquire.yml phase4-candidates.yml phase4-external.yml phase4-focused.yml phase4-scifact.yml published-review-discovery.yml slr-protocol.yml slr-review.yml slr-workspace.yml; do
+            if gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/dispatches" -f ref=main; then
+              echo "DISPATCHED $workflow $TARGET_SHA"
+            else
+              echo "FAILED_DISPATCH $workflow"
+              failures=$((failures+1))
+            fi
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$TARGET_SHA"
+          test "$failures" -eq 0
+  discovery-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        review: [Abgaz_2023, Lewowski_2021, Brons_2024]
+        arm: [crossref, crossref_europe_pmc]
+    env:
+      TARGET_SHA: 467cb1ad3a6a0e3c02cec7a7373873415929bce9
+      REVIEW: ${{ matrix.review }}
+      ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 467cb1ad3a6a0e3c02cec7a7373873415929bce9
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Fetch pinned publicly available study-selection labels
+        run: |
+          curl -fLsS --retry 2 "https://raw.githubusercontent.com/asreview/synergy-dataset/7efde4a37bed9e8d71f19421b90eae3485184c4d/datasets/$REVIEW/${REVIEW}_ids.csv" -o labels.csv
+      - name: Execute fixed equal-budget comparison on merged main
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          python -u - <<'PY' | tee validation.jsonl
+          import json, os
+          from pathlib import Path
+          import httpx
+          from backend.slr import MULTI_VERSION, PacedClient, run, sha
+          from benchmarks.published_review_discovery import REVIEWS, protocol, labels_from_csv, evaluate, DATASET_COMMIT
+          review, arm = os.environ["REVIEW"], os.environ["ARM"]
+          spec = REVIEWS[review]
+          p = protocol(spec)
+          if arm == "crossref_europe_pmc":
+              queries = []
+              for q in p["queries"]:
+                  queries.extend([{"database":"Crossref","query":q["query"],"rows":13},
+                                  {"database":"Europe PMC","query":q["query"],"rows":12}])
+              p.update(protocol=MULTI_VERSION,queries=queries)
+          assert sum(q["rows"] for q in p["queries"]) == 75
+          # Actual source code is checked out at the merge commit. Do not send labels to engine.
+          os.environ["GITHUB_SHA"] = os.environ["TARGET_SHA"]
+          with httpx.Client(timeout=30,follow_redirects=False,headers={"User-Agent":"AgentStudioResearch/0.4"}) as c:
+              report = run(p,PacedClient(c),metadata_only=True)
+          raw = Path("labels.csv").read_bytes()
+          label_counts, mapping, _ = labels_from_csv(raw,spec["blob"])
+          metrics = evaluate(report,mapping)["stages"]
+          summary = {
+              "review":review,"arm":arm,"commit":os.environ["TARGET_SHA"],
+              "dataset_commit":DATASET_COMMIT,"label_sha256":sha(raw),
+              "label_counts":label_counts,"protocol_sha256":report["protocol_sha256"],
+              "nominal_rows":75,"actual_rows":sum(q["returned"] for q in report["searches"]),
+              "searches":[{k:q.get(k) for k in ("database","status","returned","reported_total","truncated")} for q in report["searches"]],
+              "metrics":metrics,"execution_complete":report["execution_complete"],
+              "notice":"Bounded metadata discovery, reused public review labels; not independent full-text eligibility, exhaustive retrieval, or new held-out validation."
+          }
+          Path("validation-summary.json").write_text(json.dumps(summary,indent=2))
+          print("VALIDATION_SUMMARY "+json.dumps(summary),flush=True)
+          assert report["execution_complete"], "One or more live queries failed"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr10-discovery-${{ matrix.review }}-${{ matrix.arm }}
+          path: |
+            validation-summary.json
+            validation.jsonl
+          retention-days: 14
