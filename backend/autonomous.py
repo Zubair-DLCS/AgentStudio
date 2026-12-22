@@ -1,6 +1,6 @@
 """Fixed-host Europe PMC open-access retrieval; no arbitrary URL fetching."""
 import httpx
-from backend.research import discover,event
+from backend.research import discover,event,normalize_doi
 from backend.evidence import extract_pdf
 from backend.synthesis import synthesize
 import re
@@ -24,7 +24,8 @@ def retrieve(paper, objective, client, max_passages=8):
     r.raise_for_status()
     for item in r.json().get("resultList",{}).get("result",[]):
         pmc=item.get("pmcid","")
-        if item.get("doi","").lower()!=doi or not re.fullmatch(r"PMC[0-9]+",pmc):
+        if (not isinstance(item.get("doi"),str) or normalize_doi(item["doi"])!=doi
+                or item.get("isOpenAccess")!="Y" or not isinstance(pmc,str) or not re.fullmatch(r"PMC[0-9]+",pmc)):
             continue
         with client.stream("GET","https://www.ebi.ac.uk/europepmc/webservices/rest/"+pmc+"/fullTextXML") as response:
             response.raise_for_status()
@@ -37,6 +38,13 @@ def retrieve(paper, objective, client, max_passages=8):
         import hashlib
         from backend.research import terms
         root=fromstring(bytes(data))
+        # Only the top-level article metadata may establish identity. A DOI in
+        # references, supplements or a related article is not sufficient.
+        ids=root.findall("./front/article-meta/article-id")
+        dois={normalize_doi("".join(x.itertext())) for x in ids if x.get("pub-id-type")=="doi"}
+        require_pmc={''.join(x.itertext()).strip() for x in ids if x.get("pub-id-type")=="pmc"}
+        if dois!={doi} or (require_pmc and require_pmc not in ({pmc},{pmc[3:]})):
+            continue
         target=set(terms(objective))
         passages=[]
         for i,p in enumerate(root.findall(".//body//p"),1):

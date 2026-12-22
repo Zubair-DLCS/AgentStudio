@@ -23,6 +23,8 @@ from backend.research import BASE, normalize_doi, record
 from backend.synthesis import synthesize, quarantine_passage
 
 VERSION = "agentstudio-slr-protocol-v1"
+MULTI_VERSION = "agentstudio-slr-protocol-v2"
+DATABASES = ("Crossref", "Europe PMC", "OpenAlex")
 NOTICE = ("Bounded, reproducible preliminary review draft. Search result caps and unavailable full text "
           "limit recall. Metadata/title screening is not independent full-text eligibility or quality assessment. "
           "Model-supported claims are not human verified. Source-byte hashes are retrieval snapshots; "
@@ -67,14 +69,16 @@ def validate_protocol(p):
     fields = {"protocol", "research_question", "queries", "seed_dois", "year_range",
               "eligible_types", "include_title_any", "exclude_title_any", "max_retrieval",
               "max_passages_per_paper", "max_evidence_passages"}
-    require(isinstance(p, dict) and set(p) == fields and p["protocol"] == VERSION, "Invalid protocol fields/version")
+    require(isinstance(p, dict) and set(p) == fields and p["protocol"] in (VERSION, MULTI_VERSION), "Invalid protocol fields/version")
     require(isinstance(p["research_question"], str) and 5 <= len(p["research_question"].strip()) <= 1500,
             "Invalid research question")
     q = p["queries"]
-    require(isinstance(q, list) and len(q) <= 10 and all(isinstance(x, dict) and set(x) == {"query", "rows"}
+    query_fields = {"query", "rows"} if p["protocol"]==VERSION else {"query", "rows", "database"}
+    require(isinstance(q, list) and len(q) <= 10 and all(isinstance(x, dict) and set(x) == query_fields
+                and x.get("database", "Crossref") in DATABASES
                 and isinstance(x["query"], str) and 3 <= len(x["query"].strip()) <= 250
-                and type(x["rows"]) is int and 1 <= x["rows"] <= 100 for x in q), "Invalid Crossref queries")
-    require(len({x["query"].strip() for x in q}) == len(q), "Duplicate query")
+                and type(x["rows"]) is int and 1 <= x["rows"] <= 100 for x in q), "Invalid scholarly database queries")
+    require(len({(x.get("database","Crossref"),x["query"].strip()) for x in q}) == len(q), "Duplicate query")
     require(sum(x["rows"] for x in q) <= 150, "Total database row budget exceeds 150")
     seeds = p["seed_dois"]
     require(isinstance(seeds, list) and len(seeds) <= 20 and all(isinstance(d, str) and doi_value(d) == d for d in seeds)
@@ -241,6 +245,30 @@ def counts(report):
             "independently_included_studies": 0, "final_prisma_flow": False}
 
 
+def search_parameters(q, lo, hi):
+    database = q.get("database", "Crossref")
+    if database == "Crossref":
+        return BASE + "/works", {"query.bibliographic":q["query"],"rows":q["rows"],
+                    "filter":f"from-pub-date:{lo}-01-01,until-pub-date:{hi}-12-31"}
+    if database == "Europe PMC":
+        return "https://www.ebi.ac.uk/europepmc/webservices/rest/search", {
+            "query":f"({q['query']}) AND FIRST_PDATE:[{lo}-01-01 TO {hi}-12-31]",
+            "pageSize":q["rows"],"format":"json","resultType":"lite"}
+    return "https://api.openalex.org/works", {
+        "search":q["query"],"per-page":q["rows"],"select":"doi,id",
+        "filter":f"from_publication_date:{lo}-01-01,to_publication_date:{hi}-12-31"}
+
+
+def search_rows(database, response):
+    body = response.json()
+    if database == "Crossref":
+        body = body["message"]
+        return body["items"],body["total-results"],"DOI"
+    if database == "Europe PMC":
+        return body["resultList"]["result"],body["hitCount"],"doi"
+    return body["results"],body["meta"]["count"],"doi"
+
+
 def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_only=False, notify=None):
     validate_protocol(protocol)
     notify = notify or (lambda *_: None)
@@ -264,28 +292,38 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
         identify(doi, {"method": "explicit_doi_seed", "index": i})
     lo, hi = protocol["year_range"]
     for i, q in enumerate(protocol["queries"]):
-        notify("discovery", f"Searching Crossref query {i+1} of {len(protocol['queries'])}")
-        params = {"query.bibliographic": q["query"], "rows": q["rows"],
-                  "filter": f"from-pub-date:{lo}-01-01,until-pub-date:{hi}-12-31"}
-        info = {"database": "Crossref", "params": params, "returned": 0, "reported_total": None,
+        database = q.get("database","Crossref")
+        notify("discovery", f"Searching {database} query {i+1} of {len(protocol['queries'])}")
+        url,params = search_parameters(q,lo,hi)
+        info = {"database": database, "params": params, "returned": 0, "reported_total": None,
                 "truncated": None, "status": "failed"}
         report["searches"].append(info)
         try:
-            r = client.get(BASE + "/works", params=params)
+            request_params = params.copy()
+            if database == "OpenAlex":
+                require(bool(os.getenv("OPENALEX_API_KEY")), "OpenAlex API key required")
+                request_params["api_key"] = os.environ["OPENALEX_API_KEY"]
+            r = client.get(url, params=request_params)
             r.raise_for_status()
-            msg = r.json()["message"]
-            items = msg["items"]
+            items,total,doi_field = search_rows(database,r)
             require(isinstance(items, list) and len(items) <= q["rows"]
                     and all(isinstance(x, dict) for x in items), "Malformed search rows")
-            total = msg["total-results"]
             require(type(total) is int and total >= len(items), "Malformed total result count")
             info.update(returned=len(items), reported_total=total, truncated=total > len(items),
                         response_sha256=sha(r.content), status="completed")
             for j, item in enumerate(items):
-                identify(item.get("DOI"), {"method": "database", "query_index": i, "row": j})
+                identify(item.get(doi_field), {"method": "database", "query_index": i, "row": j})
         except Exception as exc:
             info.update(failure(exc))
     report["records"] = list(by_doi.values())
+    if protocol["protocol"] == MULTI_VERSION:
+        # Interleave search lanes by best returned rank; explicit seeds remain
+        # first. This reduces first-database bias within the retrieval budget.
+        def rank(row):
+            if any(o["method"]=="explicit_doi_seed" for o in row["origins"]):
+                return (-1,min(o["index"] for o in row["origins"] if o["method"]=="explicit_doi_seed"),0)
+            return min((o["row"],o["query_index"],1) for o in row["origins"])
+        report["records"].sort(key=rank)
     attempts = 0
     for i, row in enumerate(report["records"], 1):
         notify("screening", f"Checking record {i} of {len(report['records'])}")
