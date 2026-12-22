@@ -75,3 +75,43 @@ test('systematic review guides consent, displays partial search and exports repo
  await page.getByRole('button',{name:'Export Word report'}).click();
  expect((await download).suggestedFilename()).toBe('Systematic_Review_Draft.docx');
 });
+
+test('durable systematic review reconnects after refresh and deletes session', async ({page}) => {
+ const token='a'.repeat(64);
+ let started=0,deleted=false,checks=0;
+ await page.route('**/api/research/protocol/config',r=>r.fulfill({json:{provider:'demo',live_draft_available:false,durable_sessions:true,openalex_available:false}}));
+ await page.route('**/api/research/protocol/plan',r=>r.fulfill({json:{queries:['transformer architecture','sequence transduction'],strategy:'lexical'}}));
+ await page.route('**/api/research/protocol/sessions',r=>{
+   started++;
+   const p=r.request().postDataJSON();
+   expect(p.protocol.protocol).toBe('agentstudio-slr-protocol-v2');
+   expect(p.protocol.queries.map(q=>q.database)).toEqual(['Crossref','Europe PMC','Crossref','Europe PMC']);
+   return r.fulfill({status:202,json:{token}});
+ });
+ await page.route('**/api/research/protocol/sessions/status',r=>{
+   expect(r.request().postDataJSON().token).toBe(token);
+   checks++;
+   return r.fulfill({json:checks===1?{state:'running',events:[{stage:'discovery',message:'Search in progress'}],bundle:null,error:null}:
+      {state:'failed',events:[],bundle:null,error:'Fixture failure; no report generated'}});
+ });
+ await page.route('**/api/research/protocol/sessions/delete',r=>{
+   expect(r.request().postDataJSON().token).toBe(token);deleted=true;return r.fulfill({json:{deleted:true}});
+ });
+ await page.goto('http://127.0.0.1:8000');
+ await page.getByRole('button',{name:'Systematic review',exact:true}).click();
+ await page.getByLabel('Research question').fill('Evaluate transformer evidence.');
+ await page.getByRole('checkbox',{name:/I authorize sending this protocol/}).check();
+ await page.getByRole('button',{name:'Suggest editable queries'}).click();
+ await expect(page.getByLabel('Database queries (one per line)')).toHaveValue('transformer architecture\nsequence transduction');
+ await page.getByRole('checkbox',{name:'Europe PMC'}).check();
+ await expect(page.getByRole('checkbox',{name:/OpenAlex/})).toBeDisabled();
+ await page.getByRole('button',{name:'Run systematic review'}).click();
+ await expect(page.getByText('Search in progress',{exact:true}).first()).toBeVisible();
+ await page.reload();
+ await page.getByRole('button',{name:'Systematic review',exact:true}).click();
+ await expect(page.getByRole('alert')).toContainText('Fixture failure; no report generated');
+ expect(started).toBe(1);
+ await page.getByRole('button',{name:'Delete saved session and start another'}).click();
+ await expect(page.getByText(/Saved review session/)).toHaveCount(0);
+ expect(deleted).toBe(true);
+});
