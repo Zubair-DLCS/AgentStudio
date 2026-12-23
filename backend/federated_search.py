@@ -153,7 +153,12 @@ def discover(protocol, groups_by_lane, clients, *, semantic_key=None, notify=Non
 def run_live(protocol,groups,notify=None):
     # Separate pacers per distinct provider; do not evade provider cooldown.
     with httpx.Client(timeout=30,follow_redirects=False,headers={"User-Agent":"AgentStudioResearch/0.7"}) as c:
-        return discover(protocol,groups,{provider:PacedClient(c) for provider in PROVIDERS},
+        clients = {provider: PacedClient(c) for provider in PROVIDERS}
+        # Anonymous access is especially rate-limited. Respect provider cooldowns;
+        # never rotate keys, switch identities, or silently substitute rows.
+        clients["Semantic Scholar"] = PacedClient(
+            c, min_interval=10, max_cooldown=120, attempts=4, retry_base=15)
+        return discover(protocol,groups,clients,
                         semantic_key=os.getenv("SEMANTIC_SCHOLAR_API_KEY"),notify=notify)
 
 

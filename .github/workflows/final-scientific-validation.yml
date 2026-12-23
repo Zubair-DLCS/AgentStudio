@@ -3,18 +3,23 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'backend/slr.py'
       - 'backend/federated_search.py'
       - 'benchmarks/final_scientific_validation.py'
       - 'tests/test_federated_search.py'
       - '.github/workflows/final-scientific-validation.yml'
 permissions:
   contents: read
+concurrency:
+  group: final-scientific-validation-${{ github.repository }}
+  cancel-in-progress: false
 jobs:
   benchmark:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         review: [Adamo_2021, Donners_2021, Kapuka_2021]
     steps:
@@ -27,11 +32,7 @@ jobs:
         env:
           REVIEW: ${{ matrix.review }}
         run: curl -fLsS --retry 2 "https://raw.githubusercontent.com/asreview/synergy-dataset/7efde4a37bed9e8d71f19421b90eae3485184c4d/datasets/$REVIEW/${REVIEW}_ids.csv" -o labels.csv
-      - name: Check annotation eligibility
-        env:
-          REVIEW: ${{ matrix.review }}
-        run: python -c 'import os; from pathlib import Path; from benchmarks.final_scientific_validation import COHORT; from benchmarks.published_review_discovery import labels_from_csv; from backend.slr import require; c,_,_=labels_from_csv(Path("labels.csv").read_bytes(),COHORT[os.environ["REVIEW"]]["blob"]); require(c["distinct_doi_included"] and c["distinct_doi_excluded"],"Unscoreable label cohort"); print(c)'
-      - name: Execute fixed paired evaluation
+      - name: Check annotation eligibility and execute fixed paired evaluation
         env:
           REVIEW: ${{ matrix.review }}
           SEMANTIC_SCHOLAR_API_KEY: ${{ secrets.SEMANTIC_SCHOLAR_API_KEY }}

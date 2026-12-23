@@ -84,3 +84,36 @@ class FederatedTests(unittest.TestCase):
         self.assertEqual(r["actual_rows"]["federated"],120)
         self.assertEqual(sum(s["status"]=="failed" for s in r["searches"]),3)
         self.assertEqual(sum("params" in c for c in self.clients["DataCite"].calls),3)
+
+
+def test_unscoreable_frozen_review_is_reported_without_search():
+    from benchmarks.final_scientific_validation import evaluate_frozen
+    from unittest.mock import Mock
+    search=Mock(side_effect=AssertionError("ineligible cohort must not search"))
+    with patch("benchmarks.final_scientific_validation.labels_from_csv",
+               return_value=({"distinct_doi_included":0,"distinct_doi_excluded":1},{"10.1234/x":0},[])):
+        result=evaluate_frozen("Kapuka_2021",b"test",search)
+    assert result["execution_complete"] is False
+    assert result["evaluation_status"]=="unscoreable_cohort"
+    assert result["arms"] is None
+    search.assert_not_called()
+
+
+def test_semantic_scholar_respects_extended_retry_after():
+    import httpx
+    from backend.slr import PacedClient
+    clock=[0]
+    class Retry:
+        def __init__(self): self.n=0
+        def get(self,url,**kwargs):
+            self.n+=1
+            if self.n==1:
+                return httpx.Response(429,headers={"Retry-After":"65"})
+            return httpx.Response(200)
+    retry=Retry()
+    pacer=PacedClient(retry,clock=lambda:clock[0],sleep=lambda s:clock.__setitem__(0,clock[0]+s),
+                     min_interval=10,max_cooldown=120,attempts=4,retry_base=15)
+    assert pacer.get("https://api.semanticscholar.org").status_code==200
+    assert clock[0]==65
+    pacer.get("https://api.semanticscholar.org")
+    assert clock[0]==75

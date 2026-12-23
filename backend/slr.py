@@ -112,24 +112,29 @@ def failure(exc):
 
 class PacedClient:
     """Bound retries on transient registry errors; respect Retry-After."""
-    def __init__(self, client, clock=time.monotonic, sleep=time.sleep):
+    def __init__(self, client, clock=time.monotonic, sleep=time.sleep, *,
+                 min_interval=1, max_cooldown=30, attempts=3, retry_base=2):
+        require(1 <= min_interval <= 60 and 1 <= max_cooldown <= 120
+                and 1 <= attempts <= 4 and 2 <= retry_base <= 15, "Invalid pacing limits")
         self.client, self.clock, self.sleep = client, clock, sleep
+        self.min_interval, self.max_cooldown = min_interval, max_cooldown
+        self.attempts, self.retry_base = attempts, retry_base
         self.next_request = clock()
         self.blocked = False
 
     def get(self, url, **kwargs):
         if self.blocked:
             raise TimeoutError("Registry cooldown exceeds run retry budget")
-        for attempt in range(3):
+        for attempt in range(self.attempts):
             self.sleep(max(0, self.next_request-self.clock()))
             try:
                 response = self.client.get(url, **kwargs)
             except httpx.TransportError:
-                self.next_request = self.clock() + 2**(attempt+1)
-                if attempt == 2:
+                self.next_request = self.clock() + self.retry_base * 2**attempt
+                if attempt == self.attempts-1:
                     raise
                 continue
-            self.next_request = self.clock() + 1
+            self.next_request = self.clock() + self.min_interval
             if response.status_code not in (408,429,500,502,503,504):
                 return response
             value = response.headers.get("Retry-After", "")
@@ -138,13 +143,13 @@ class PacedClient:
                     max(0, parsedate_to_datetime(value).timestamp()-time.time()) if value else 0)
             except (ValueError, TypeError, OverflowError, OSError):
                 wait = 0
-            delay = max(2**(attempt+1), wait)
-            if delay > 30:
+            delay = max(self.min_interval, self.retry_base * 2**attempt, wait)
+            if delay > self.max_cooldown:
                 # Do not evade an extended server cooldown with subsequent lookups.
                 self.blocked = True
                 raise TimeoutError("Registry requested a cooldown above the run's retry budget")
             self.next_request = self.clock()+delay
-            if attempt == 2:
+            if attempt == self.attempts-1:
                 return response
 
     def stream(self, *args, **kwargs):
