@@ -33,3 +33,24 @@ exact-span claims. Obtain independent blinded labels or exact external
 annotations, adjudicate conflicts, independently recheck hashes and
 freeze the corpus. No generated reviewer identities or model labels are
 substitutes. Preserve PDF licence and provenance gates.
+
+## Prospective separate comparison (frozen before execution)
+The new `phase7_holdout.py` cohort is separate from all earlier Phase 5–7
+retrieval reviews. It includes three publicly available, scoreable published
+study-selection datasets, with counts determined in the preflight only:
+
+| Domain | Pinned review | Unambiguous included DOI | Excluded DOI |
+|---|---|---:|---:|
+| Information systems | Ali_2024 | 106 | 1924 |
+| Medicine | Appenzeller-Herzog_2019 | 15 | 1446 |
+| Environment | Viguie_2020 | 292 | 4951 |
+
+The source commit, Git blob, SHA-256, counts, and topic-derived query plans
+are fixed in the module. The two search fields use the same three 50-row
+queries, date range, rules and exact registry verification. All six search
+lanes and exact registry lookups must complete for each execution; unknowns
+remain unknown. Report every cohort and arm, including negative findings,
+with denominators, actual rows and missing metadata. This is a bounded
+metadata-only comparison, not an exhaustive SLR, hidden label set, full-text
+benchmark or replacement for the failed final acceptance gate. No data from
+the new cohort will be used to tune these plans after execution.
