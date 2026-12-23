@@ -32,34 +32,34 @@ jobs:
             echo "Release already published; verifying tag"
           else
             cat > release-notes.md <<'NOTES'
-            # AgentStudio — Experimental Research Prototype 2026.12.23
-            
-            This pre-release packages the audited research prototype for reproducible experimentation. It is **not** a scientifically validated autonomous systematic-review system or production-ready multi-user service.
-            
-            ## Included
-            - Visual multi-agent research workspace; persistent SQLite workflows and review sessions.
-            - Protocol-driven literature discovery, opt-in Crossref / Europe PMC / Semantic Scholar / DataCite federation, bounded pagination and citation expansion.
-            - License-constrained PDF acquisition, exact DOI and source identity checks, page and passage SHA-256 integrity, citation audits and independent reviewer coordination.
-            - Exportable research ledgers, preliminary reports, and review packets.
-            
-            ## Verified engineering results
-            Audited commit: `a0e05e1c6d2c0d449e46e0c8ebeeec4c9fd9bb8f`. All eight original workflows passed; 16 of 17 post-merge workflows passed. CI confirmed 140 backend tests plus frontend, browser and container checks. Separate acquisition verification confirmed 100 unique candidate PDFs (20 per domain), not independently screened gold papers.
-            
-            [Post-merge CI](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51272718485) · [Acquisition](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51273009547) · [Review intake](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51273021296)
-            
-            ## Scientific evaluation and limitations
-            The [expanded SciFact benchmark](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51273017211) evaluated 500 claims and 100 controlled attacks. Qwen2.5 7B raw/protected attacked accuracy was 53%/63%; Llama3.2 3B was 57%/57%. These are binary conditional verification experiments, not full-review validation.
-            
-            Bounded discovery remains weak: Phase 5 equal-budget recovery was 13/62 Crossref, 10/62 basic fusion, 12/62 domain fusion; [untouched-review](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51273032404) best recovery 1/349; [deep discovery](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51273035684) 3/143. [Final scientific validation](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51272999202) failed: 0/46 Crossref versus 2/46 partial federation, four of six Semantic Scholar lanes rate-limited, and Kapuka unscoreable. No independent Phase 4B gold labels have been produced (0/500).
-            
-            No universal scientific acceptance threshold is asserted. Claim support and full-text eligibility require real independent human review. License checks are conservative automated checks and not a complete rights audit.
-            
-            ## Installation
-            See the [release-candidate documentation](https://github.com/Zubair-DLCS/AgentStudio/blob/a0e05e1c6d2c0d449e46e0c8ebeeec4c9fd9bb8f/docs/release-candidate.md). Use locally for research; do not publicly expose the single-user prototype. No paper corpus, private labels or credentials are distributed.
-            
-            Scientific remediation continues separately in [PR #16](https://github.com/Zubair-DLCS/AgentStudio/pull/16).
-            NOTES
-            gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" -f tag_name="$TAG" -f target_commitish="$TARGET" -f name='AgentStudio — Experimental Research Prototype 2026.12.23' -F draft=false -F prerelease=true -f body=@release-notes.md > release.json
+          # AgentStudio — Experimental Research Prototype 2026.12.23
+          
+          This pre-release packages the audited research prototype for reproducible experimentation. It is **not** a scientifically validated autonomous systematic-review system or production-ready multi-user service.
+          
+          ## Included
+          - Visual multi-agent research workspace; persistent SQLite workflows and review sessions.
+          - Protocol-driven literature discovery, opt-in Crossref / Europe PMC / Semantic Scholar / DataCite federation, bounded pagination and citation expansion.
+          - License-constrained PDF acquisition, exact DOI and source identity checks, page and passage SHA-256 integrity, citation audits and independent reviewer coordination.
+          - Exportable research ledgers, preliminary reports, and review packets.
+          
+          ## Verified engineering results
+          Audited commit: `a0e05e1c6d2c0d449e46e0c8ebeeec4c9fd9bb8f`. All eight original workflows passed; 16 of 17 post-merge workflows passed. CI confirmed 140 backend tests plus frontend, browser and container checks. Separate acquisition verification confirmed 100 unique candidate PDFs (20 per domain), not independently screened gold papers.
+          
+          [Post-merge CI](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51272718485) · [Acquisition](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51273009547) · [Review intake](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51273021296)
+          
+          ## Scientific evaluation and limitations
+          The [expanded SciFact benchmark](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51273017211) evaluated 500 claims and 100 controlled attacks. Qwen2.5 7B raw/protected attacked accuracy was 53%/63%; Llama3.2 3B was 57%/57%. These are binary conditional verification experiments, not full-review validation.
+          
+          Bounded discovery remains weak: Phase 5 equal-budget recovery was 13/62 Crossref, 10/62 basic fusion, 12/62 domain fusion; [untouched-review](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51273032404) best recovery 1/349; [deep discovery](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51273035684) 3/143. [Final scientific validation](https://github.com/Zubair-DLCS/AgentStudio/actions/runs/51272999202) failed: 0/46 Crossref versus 2/46 partial federation, four of six Semantic Scholar lanes rate-limited, and Kapuka unscoreable. No independent Phase 4B gold labels have been produced (0/500).
+          
+          No universal scientific acceptance threshold is asserted. Claim support and full-text eligibility require real independent human review. License checks are conservative automated checks and not a complete rights audit.
+          
+          ## Installation
+          See the [release-candidate documentation](https://github.com/Zubair-DLCS/AgentStudio/blob/a0e05e1c6d2c0d449e46e0c8ebeeec4c9fd9bb8f/docs/release-candidate.md). Use locally for research; do not publicly expose the single-user prototype. No paper corpus, private labels or credentials are distributed.
+          
+          Scientific remediation continues separately in [PR #16](https://github.com/Zubair-DLCS/AgentStudio/pull/16).
+          NOTES
+            gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" -f tag_name="$TAG" -f target_commitish="$TARGET" -f name='AgentStudio — Experimental Research Prototype 2026.12.23' -F draft=false -F prerelease=true -F body=@release-notes.md > release.json
           fi
           jq -e '.draft == false and .prerelease == true' release.json >/dev/null
           gh api "repos/$REPO/git/ref/tags/$TAG" > tag.json
