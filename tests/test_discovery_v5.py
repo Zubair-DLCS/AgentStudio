@@ -116,7 +116,7 @@ def test_dblp_migrated_host_and_app_identification():
     url, params=v5.request({"provider":"DBLP","query":"virtual reality journalism"},[1900,2023],1)
     assert url=="https://api.dblp.org/v1/search/publ/api"
     assert params["format"]=="json" and params["f"]==50
-    assert params["app"]=="AgentStudio_0.9.1"
+    assert params["app"]=="AgentStudio_0.9.2"
 
 
 def test_relaxed_topic_lanes_and_diverse_verification():

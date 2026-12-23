@@ -20,7 +20,7 @@ DOMAINS = ("computing", "medicine", "environment", "general")
 ROWS, PAGES, VERIFY_LIMIT, GRAPH_SEEDS, GRAPH_EDGES, GRAPH_VERIFY = 50, 3, 60, 3, 25, 20
 EP = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 DBLP = "https://api.dblp.org/v1/search/publ/api"
-ENGINE_VERSION = "5.1"
+ENGINE_VERSION = "5.2"
 REVIEW = re.compile(r"\b(review|survey|meta[- ]analysis|mapping study|bibliometric)\b", re.I)
 NOTICE = ("Candidate discovery, not a completed systematic review. Unverified records, unknown eligibility, "
           "and unavailable metadata remain explicit. No PDF permission or evidence is inferred.")
@@ -40,7 +40,7 @@ def validate_shape(plan):
     blocks = plan["blocks"]
     require(isinstance(blocks,list) and 2 <= len(blocks) <= 3 and all(
         isinstance(b,list) and 1 <= len(b) <= 4 and all(isinstance(t,str) and
-        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 -]{1,69}",t) and t == t.strip() for t in b)
+        2 <= len(t) <= 70 and t[0].isalnum() and all(c.isalnum() or c in " -" for c in t) and t == t.strip() for t in b)
         and len(set(t.lower() for t in b))==len(b) for b in blocks), "Invalid concept blocks")
     excluded=plan["blocked_graph_dois"]
     require(isinstance(excluded,list) and len(excluded)<=10 and len(set(excluded))==len(excluded)
@@ -77,7 +77,7 @@ def request(lane, years, page, cursor=None):
             "filter":f"from-pub-date:{lo}-01-01,until-pub-date:{hi}-12-31",
             "select":"DOI,title,published,type"}
     if p=="DBLP":
-        return DBLP,{"q":q,"format":"json","h":ROWS,"f":page*ROWS,"c":0,"app":"AgentStudio_0.9.1"}
+        return DBLP,{"q":q,"format":"json","h":ROWS,"f":page*ROWS,"c":0,"app":"AgentStudio_0.9.2"}
     require(p=="Europe PMC","Invalid lane")
     return EP,{"query":f"({q}) AND FIRST_PDATE:[{lo}-01-01 TO {hi}-12-31]",
                "pageSize":ROWS,"format":"json","resultType":"lite","cursorMark":cursor or "*"}

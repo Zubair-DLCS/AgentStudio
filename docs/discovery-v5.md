@@ -129,3 +129,23 @@ Original source files are linked, not independently adjudicated again.
 The re-run uses the same three public cohorts. This is an exploratory
 development re-evaluation, not another independent holdout. An untouched
 prospective study remains necessary before any readiness claim.
+
+### Source-method correction (separate v5.2 development comparison)
+The original Sanchez-Acedo article, Section 2.2.1 and Tables 2–5,
+documents bilingual title searching in November 2022 across Scopus,
+Web of Science, and Google Scholar and explains why very broad VR/AR
+terms were rejected. The original Low article, Section 2.1, describes
+broader system-design searches and admits review articles as well as
+primary articles. These differences explain why a naive title-keyword
+benchmark is not an exact reproduction of either review. Neither
+source's proprietary index is available to AgentStudio.
+
+A separately versioned source-method experiment uses a bounded
+English/Spanish concept subset, a year-level approximation to the
+computing date window, and a broader agricultural concept scheme with
+the original review-title eligibility allowance. No source review DOI
+is used for graph expansion. Unicode letters/digits, spaces and hyphens
+are accepted by the concept validator; provider syntax and control
+characters remain rejected. The original v5 and v5.1 run results and
+fixed denominators are preserved. The additional comparison is development
+evidence, not an independent holdout or an exact reproduction.
