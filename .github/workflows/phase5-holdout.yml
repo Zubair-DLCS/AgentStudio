@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        review: [Deckers_2022, Attai_2022, Cozim-Melges_2024]
+        review: [Dornauer_2023, Bosch_2023, Cozim-Melges_2024]
         strategy: [crossref, diversified, domain_fusion]
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +27,11 @@ jobs:
         env:
           REVIEW: ${{ matrix.review }}
         run: curl -fLsS --retry 2 "https://raw.githubusercontent.com/asreview/synergy-dataset/7efde4a37bed9e8d71f19421b90eae3485184c4d/datasets/$REVIEW/${REVIEW}_ids.csv" -o labels.csv
+      - name: Verify DOI label eligibility without publishing IDs
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: |
+          python -c 'import os; from pathlib import Path; from benchmarks.phase5_holdout import COHORT; from benchmarks.published_review_discovery import labels_from_csv; from backend.slr import require; c,_,_=labels_from_csv(Path("labels.csv").read_bytes(),COHORT[os.environ["REVIEW"]]["blob"]); require(c["distinct_doi_included"] and c["distinct_doi_excluded"],"Unscoreable label cohort"); print("Eligibility counts", c["distinct_doi_included"], c["distinct_doi_excluded"])'
       - name: Execute frozen search then score
         env:
           REVIEW: ${{ matrix.review }}
