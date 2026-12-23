@@ -1,0 +1,40 @@
+name: Phase 5 equal-budget discovery
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'backend/slr.py'
+      - 'benchmarks/phase5_discovery.py'
+      - 'tests/test_phase5.py'
+      - '.github/workflows/phase5-discovery.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        review: [Abgaz_2023, Lewowski_2021, Brons_2024]
+        strategy: [crossref, fusion, domain_fusion]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Download pinned external labels
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: curl -fLsS --retry 2 "https://raw.githubusercontent.com/asreview/synergy-dataset/7efde4a37bed9e8d71f19421b90eae3485184c4d/datasets/$REVIEW/${REVIEW}_ids.csv" -o labels.csv
+      - name: Execute frozen search and score
+        env:
+          REVIEW: ${{ matrix.review }}
+          STRATEGY: ${{ matrix.strategy }}
+        run: python -u -m benchmarks.phase5_discovery --review "$REVIEW" --strategy "$STRATEGY" --labels labels.csv --output phase5.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase5-${{ matrix.review }}-${{ matrix.strategy }}
+          path: phase5.json

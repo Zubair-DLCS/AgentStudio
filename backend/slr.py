@@ -24,6 +24,7 @@ from backend.synthesis import synthesize, quarantine_passage
 
 VERSION = "agentstudio-slr-protocol-v1"
 MULTI_VERSION = "agentstudio-slr-protocol-v2"
+FUSION_VERSION = "agentstudio-slr-protocol-v3"
 DATABASES = ("Crossref", "Europe PMC", "OpenAlex")
 NOTICE = ("Bounded, reproducible preliminary review draft. Search result caps and unavailable full text "
           "limit recall. Metadata/title screening is not independent full-text eligibility or quality assessment. "
@@ -69,7 +70,7 @@ def validate_protocol(p):
     fields = {"protocol", "research_question", "queries", "seed_dois", "year_range",
               "eligible_types", "include_title_any", "exclude_title_any", "max_retrieval",
               "max_passages_per_paper", "max_evidence_passages"}
-    require(isinstance(p, dict) and set(p) == fields and p["protocol"] in (VERSION, MULTI_VERSION), "Invalid protocol fields/version")
+    require(isinstance(p, dict) and set(p) == fields and p["protocol"] in (VERSION, MULTI_VERSION, FUSION_VERSION), "Invalid protocol fields/version")
     require(isinstance(p["research_question"], str) and 5 <= len(p["research_question"].strip()) <= 1500,
             "Invalid research question")
     q = p["queries"]
@@ -316,7 +317,23 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
         except Exception as exc:
             info.update(failure(exc))
     report["records"] = list(by_doi.values())
-    if protocol["protocol"] == MULTI_VERSION:
+    if protocol["protocol"] == FUSION_VERSION:
+        # Reciprocal-rank fusion, one best rank per database. Repeating a
+        # query in one registry cannot manufacture cross-registry agreement.
+        from fractions import Fraction
+
+        def fusion_rank(row):
+            seeds = [o["index"] for o in row["origins"] if o["method"] == "explicit_doi_seed"]
+            if seeds:
+                return (0, min(seeds), row["doi"])
+            best = {}
+            for origin in row["origins"]:
+                db = protocol["queries"][origin["query_index"]]["database"]
+                best[db] = min(best.get(db, origin["row"]), origin["row"])
+            score = sum(Fraction(1, 61 + r) for r in best.values())
+            return (1, -score, row["doi"])
+        report["records"].sort(key=fusion_rank)
+    elif protocol["protocol"] == MULTI_VERSION:
         # Interleave search lanes by best returned rank; explicit seeds remain
         # first. This reduces first-database bias within the retrieval budget.
         def rank(row):
