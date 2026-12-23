@@ -1,0 +1,100 @@
+name: Finalize unpublished research prototype draft
+on:
+  push:
+    branches: ['validation/research-prototype-main']
+    paths: ['.github/workflows/finalize-research-prototype-draft.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  finalize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 185
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: 'a0e05e1c6d2c0d449e46e0c8ebeeec4c9fd9bb8f'
+      TAG: 'research-prototype-2026.12.23'
+      RUN_IDS: '51272718485 51273053825 51273050549 51273046817 51273043268 51273039689 51273035684 51273032404 51273028742 51273025029 51273021296 51273017211 51273013175 51273009547 51273005538 51273002637 51272999202'
+    steps:
+      - name: Record validation outcomes and verify unpublished draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Wait for the initial draft attempt to finish before any possible update.
+          for attempt in $(seq 1 120); do
+            state=$(gh api "repos/$GH_REPO/actions/runs/51273231641" --jq .status)
+            if [ "$state" = completed ]; then break; fi
+            sleep 30
+          done
+          test "$state" = completed
+          render() {
+            test "$(gh api repos/$GH_REPO/git/ref/heads/main --jq .object.sha)" = "$TARGET"
+            cat > notes.md <<'RELEASE_NOTES'
+          # AgentStudio research prototype — 23 December 2026
+          
+          This draft pre-release targets the exact merged commit a0e05e1c6d2c0d449e46e0c8ebeeec4c9fd9bb8f. It is for research and experimentation, not a scientifically validated autonomous systematic-review system.
+          
+          ## Included
+          - Multi-registry discovery (Crossref, Europe PMC, OpenAlex in existing protocols; optional federated Semantic Scholar and DataCite).
+          - Bounded pagination and citation expansion, independent-review and evidence-validation infrastructure.
+          - Preserved PDF licensing, provenance, hash, and scientific gates.
+          - Installation and limitations: [release-candidate documentation](https://github.com/Zubair-DLCS/AgentStudio/blob/a0e05e1c6d2c0d449e46e0c8ebeeec4c9fd9bb8f/docs/release-candidate.md).
+          
+          ## Evidence and limits
+          Post-merge CI: 140 backend tests passed, frontend, browser and container checks passed. Previous exact-tree candidate verification: Phase 5 equal-budget recovery 14/62 Crossref, 10/62 basic fusion, 12/62 domain fusion; untouched cohort best 1/349; Phase 6 pagination 3/143. Final candidate comparison incomplete: 0/46 Crossref versus 2/46 partial federation (both recovered through Europe PMC); five of six Semantic Scholar lanes returned 429 and Kapuka annotations contained no unambiguous positive DOI. Actual independent human screening and evidence validation are not completed. Do not weaken or bypass gates. These are prior candidate measurements; the post-merge run outcomes are listed below. Full scientific metrics and artifacts are linked from the runs and [PR #15 verification](https://github.com/Zubair-DLCS/AgentStudio/pull/15#issuecomment-7983260716).
+          
+          ## Post-merge workflows
+          RELEASE_NOTES
+            printf '\n| Workflow | Status | Run |\n|---|---|---|\n' >> notes.md
+            gh api "repos/$GH_REPO/actions/runs?head_sha=$TARGET&per_page=100" > runs.json
+            pending=0
+            success=0
+            failures=0
+            for id in $RUN_IDS; do
+              data=$(jq -c --argjson id "$id" '.workflow_runs[] | select(.id == $id)' runs.json)
+              if [ -z "$data" ]; then data=$(gh api "repos/$GH_REPO/actions/runs/$id"); fi
+              test "$(jq -r .head_sha <<< "$data")" = "$TARGET"
+              name=$(jq -r .name <<< "$data")
+              status=$(jq -r 'if .status == "completed" then .conclusion else .status end' <<< "$data")
+              url=$(jq -r .html_url <<< "$data")
+              case "$(jq -r .status <<< "$data")/$status" in
+                completed/success) success=$((success+1));;
+                completed/*) failures=$((failures+1));;
+                *) pending=$((pending+1));;
+              esac
+              printf '| %s | %s | [Run](%s) |\n' "$name" "$status" "$url" >> notes.md
+            done
+            printf '\nSummary: %s passed, %s completed without success, %s pending. A successful run is not proof of scientific readiness.\n' "$success" "$failures" "$pending" >> notes.md
+            printf '\nThis is an unpublished pre-release draft. Scientific limitations above remain in force.\n' >> notes.md
+          }
+          upsert() {
+            release=$(gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\")")
+            if [ -z "$release" ]; then
+              gh api --method POST "repos/$GH_REPO/releases" -f tag_name="$TAG" -f target_commitish="$TARGET" -f name="AgentStudio research prototype — 2026.12.23" -F draft=true -F prerelease=true -f make_latest=false -F body=@notes.md > release.json
+            else
+              test "$(jq -r .draft <<< "$release")" = true
+              test "$(jq -r .target_commitish <<< "$release")" = "$TARGET"
+              id=$(jq -r .id <<< "$release")
+              gh api --method PATCH "repos/$GH_REPO/releases/$id" -F body=@notes.md -F draft=true -F prerelease=true -f make_latest=false > release.json
+            fi
+            test "$(jq -r .draft release.json)" = true
+            test "$(jq -r .prerelease release.json)" = true
+            test "$(jq -r .target_commitish release.json)" = "$TARGET"
+            test "$(jq -r .body release.json)" = "$(cat notes.md)"
+            jq '{id,tag_name,target_commitish,draft,prerelease,html_url}' release.json
+            echo "Workflow counts: $success passed, $failures failed/other, $pending pending"
+          }
+          render
+          upsert
+          # Poll only run status, never retry failed scientific jobs or publish.
+          for attempt in $(seq 1 120); do
+            if [ "$pending" -eq 0 ]; then break; fi
+            sleep 60
+            render
+            if [ $((attempt % 10)) -eq 0 ]; then upsert; fi
+          done
+          upsert
+          cat notes.md
+          if [ "$pending" -ne 0 ]; then echo "Some checks remain incomplete at the bounded wait deadline"; exit 1; fi
+          
