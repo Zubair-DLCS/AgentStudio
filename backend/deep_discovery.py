@@ -1,7 +1,7 @@
 """Opt-in metadata-only deep search; never changes production SLR or PDF gates."""
 from urllib.parse import quote
 from backend.slr import (BASE, canonical, doi_value, exact_metadata, require,
-                         screen, sha, search_parameters, search_rows, validate_protocol, failure)
+                         screen, phrase_in, sha, search_parameters, search_rows, validate_protocol, failure)
 
 CITATION_API = "https://api.opencitations.net/index/v2"
 PAGE_ROWS = 50
@@ -34,14 +34,14 @@ def search_pages(protocol, client, pages=2):
     queries, records = [], {}
     for i, q in enumerate(protocol["queries"]):
         url, params = search_parameters(q,*protocol["year_range"])
-        cursor, seen_pages = "*", set()
+        seen_pages = set()
         for page in range(pages):
             info = {"query_index":i,"page":page+1,"status":"failed","returned":0,
-                    "cursor_sha256":sha(cursor),"params":params}
+                    "offset":page*PAGE_ROWS,"params":params}
             queries.append(info)
             try:
-                r=client.get(url,params={**params,"cursor":cursor})
-                body=read_response(r)["message"]
+                r=client.get(url,params={**params, **({"offset":page*PAGE_ROWS} if page else {})})
+                read_response(r)
                 items,total,field=search_rows("Crossref",r)
                 require(isinstance(items,list) and len(items)<=PAGE_ROWS and all(isinstance(x,dict) for x in items)
                         and type(total) is int and total>=len(items),"Malformed search page")
@@ -61,8 +61,6 @@ def search_pages(protocol, client, pages=2):
                 if page+1 == pages:
                     info["stop"]="page_budget"
                     break
-                cursor=body.get("next-cursor")
-                require(isinstance(cursor,str) and 0<len(cursor)<=16384,"Missing or invalid next cursor")
             except Exception as exc:
                 info.update(status="failed",**failure(exc))
                 break
@@ -99,7 +97,18 @@ def verify(doi, protocol, client):
         return {"status":"metadata_unavailable",**failure(exc)}
 
 
-def discover(protocol, client, pages=2, expand=True, notify=None):
+def seed_matches(record, groups):
+    if record["status"] != "retrieval_deferred":
+        return False
+    title = record.get("metadata",{}).get("title","")
+    return all(any(phrase_in(title, term) for term in group) for group in groups)
+
+
+def discover(protocol, client, pages=2, expand=True, notify=None, seed_groups=()):
+    require(isinstance(seed_groups,(tuple,list)) and len(seed_groups)<=4
+            and all(isinstance(g,(tuple,list)) and 1<=len(g)<=12 and all(
+                isinstance(t,str) and 1<=len(t.strip())<=100 for t in g) for g in seed_groups),
+            "Invalid seed concept groups")
     notify=notify or (lambda *_:None)
     queries,origins=search_pages(protocol,client,pages)
     # Query rank interleaving, independent of gold labels.
@@ -108,7 +117,7 @@ def discover(protocol, client, pages=2, expand=True, notify=None):
     for i,d in enumerate(order):
         notify("verification",f"{i+1}/{len(order)}")
         records[d]=verify(d,protocol,client)
-    seeds=[d for d in order if records[d]["status"]=="retrieval_deferred"][:SEED_LIMIT]
+    seeds=[d for d in order if seed_matches(records[d],seed_groups)][:SEED_LIMIT]
     edges=[]
     if expand:
         for seed in seeds:
@@ -123,8 +132,8 @@ def discover(protocol, client, pages=2, expand=True, notify=None):
                 except Exception as exc:
                     edges.append({"seed":seed,"direction":direction,"status":"failed",**failure(exc)})
     return {"protocol":protocol,"protocol_sha256":sha(canonical(protocol)),"page_budget":pages,
-            "citation_seed_budget":SEED_LIMIT,"citation_target_budget_per_direction":EDGE_LIMIT,
-            "searches":queries,"citation_seeds":seeds if expand else [],"citation_searches":edges,
+            "citation_seed_budget":SEED_LIMIT,"seed_concept_groups":seed_groups,"citation_target_budget_per_direction":EDGE_LIMIT,
+            "searches":queries,"citation_seeds":seeds if expand else [],"citation_searches":edges,"citation_expansion_status":("disabled" if not expand else "no_eligible_seeds" if not seeds else "attempted"),
             "records":[dict(doi=d,origins=origins[d],**r) for d,r in records.items()],
             "execution_complete":all(q["status"]=="completed" for q in queries+edges),
             "notice":"Experimental metadata-only discovery. Citation links are not proof of relevance, full-text eligibility or evidence support."}

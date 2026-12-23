@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from backend.deep_discovery import search_pages, citation_candidates, discover
+from backend.deep_discovery import search_pages, citation_candidates, discover, seed_matches
 from benchmarks.phase6_discovery import COHORT, score
 from benchmarks.published_review_discovery import protocol
 from test_slr import response
@@ -12,7 +12,7 @@ class PageClient:
     def get(self,url,**kwargs):
         p=kwargs["params"]
         self.calls.append(p.copy())
-        second=p["cursor"]!="*" and not self.repeat
+        second=p.get("offset",0)>0 and not self.repeat
         start=50 if second else 0
         return response({"message":{"items":[{"DOI":f"10.1234/p{i}"} for i in range(start,start+50)],
                                     "total-results":100,"next-cursor":"next"}})
@@ -33,7 +33,8 @@ class DeepTests(unittest.TestCase):
         self.assertEqual(len(pages),6)
         self.assertEqual(len(ids),100)
         self.assertEqual(sum(x["returned"] for x in pages),300)
-        self.assertEqual(c.calls[1]["cursor"],"next")
+        self.assertNotIn("offset",c.calls[0])
+        self.assertEqual(c.calls[1]["offset"],50)
         self.assertEqual(c.calls[0]["filter"],c.calls[1]["filter"])
         with self.assertRaises(ValueError):
             search_pages(p,c,4)
@@ -60,6 +61,12 @@ class DeepTests(unittest.TestCase):
         m=score(r,{"10.1234/p1":1,"10.1234/p51":1,"10.1234/new":1,"10.1234/p2":0})
         self.assertEqual([m[s]["known_included_retained"] for s in ("first_pages","deep_pages","citation_expanded")],[1,2,3])
         self.assertTrue(r["execution_complete"])
+
+    def test_seed_groups_require_both_concepts(self):
+        groups=[["game","games"],["software","development"]]
+        self.assertFalse(seed_matches({"status":"retrieval_deferred","metadata":{"title":"A game of chance"}},groups))
+        self.assertTrue(seed_matches({"status":"retrieval_deferred","metadata":{"title":"Software development for games"}},groups))
+        self.assertFalse(seed_matches({"status":"security_review_required","metadata":{"title":"Software development for games"}},groups))
 
     def test_citation_failure_is_not_silent_success(self):
         p=protocol(COHORT["Chueca_2023"],"expanded")
