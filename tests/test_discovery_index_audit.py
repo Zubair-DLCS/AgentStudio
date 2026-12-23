@@ -42,3 +42,18 @@ def test_alias_reported_separately_from_exact_and_missing():
     assert r["counts"]["missing_or_unavailable"]==0
     assert r["alias_records"][0]["canonical_doi"]==B
     assert r["execution_complete"]
+
+
+def test_alternate_index_only_diagnostic_and_strict_identity():
+    from benchmarks.discovery_index_audit import alternate_registry
+    class Data:
+        def __init__(self,doi):self.doi=doi
+        def get(self,url,**kwargs):
+            return response({"data":{"id":self.doi,"attributes":{"doi":self.doi,"state":"findable","titles":[{"title":"Alternate"}]}}},url)
+    out=alternate_registry(A,{"DataCite":Data(A)})
+    assert out[0]["status"]=="exact_index_match" and len(out[0]["response_sha256"])==64
+    assert alternate_registry(A,{"DataCite":Data(B)})[0]["status"]=="unavailable"
+    r=audit("Low_2023",{A:1,B:1},{"Crossref":Registry(),"DataCite":Data(B)})
+    assert r["counts"]["alternate_exact_index_matches"]==1
+    assert r["counts"]["missing_or_unavailable"]==1
+    assert not r["execution_complete"]  # Do not weaken original Crossref coverage gate.

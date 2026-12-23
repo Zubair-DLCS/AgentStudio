@@ -43,6 +43,33 @@ def registry_record(doi, client, p):
             "title_abstract_block_count":v5.concept_count(title+" "+abstract,p["blocks"]),
             "response_sha256":sha(r.content)}
 
+def alternate_registry(doi, clients):
+    """Diagnostic only; never inject exact benchmark DOI into discovery."""
+    out=[]
+    for provider,url in (("DataCite","https://api.datacite.org/dois/"+quote(doi,safe="/")),
+                         ("Crossref agency",BASE+"/works/"+quote(doi,safe="/")+"/agency")):
+        if provider not in clients:continue
+        log={"provider":provider,"status":"unavailable"}
+        try:
+            r=clients[provider].get(url,follow_redirects=False)
+            log.update(http_status=r.status_code,response_sha256=sha(r.content))
+            body=read_response(r)
+            if provider=="DataCite":
+                data=body["data"];attrs=data["attributes"]
+                require(doi_value(data["id"])==doi_value(attrs["doi"])==doi
+                        and attrs["state"]=="findable","Alternate registry identity mismatch")
+                title=attrs["titles"][0]["title"]
+                require(isinstance(title,str) and title.strip(),"Missing title")
+                log.update(status="exact_index_match",title=title[:500])
+            else:
+                item=body["message"]
+                require(doi_value(item["DOI"])==doi,"Agency identity mismatch")
+                log.update(status="agency_identified",agency=item["agency"]["id"])
+        except Exception as exc:log.update(**failure(exc))
+        out.append(log)
+    return out
+
+
 def title_probe(row,client,provider):
     # Never send markup, provider syntax or unbounded arbitrary titles.
     query=" ".join(norm(row["title"]).split()[:14])[:220]
@@ -70,7 +97,11 @@ def audit(review, labels, clients, notify=lambda *_:None):
     for i,d in enumerate(positives):
         notify("exact_registry",f"{i+1}/{len(positives)}")
         try:rows.append(registry_record(d,clients["Crossref"],p))
-        except Exception as exc:rows.append(dict(doi=d,status="unavailable",**failure(exc)))
+        except Exception as exc:
+            row=dict(doi=d,status="unavailable",**failure(exc))
+            if row.get("http_status")==404:
+                row["alternate_registry"]=alternate_registry(d,clients)
+            rows.append(row)
     indexed=[r for r in rows if r["status"]=="registered"]
     sample=sorted(indexed,key=lambda r:sha(r["doi"]))[:PROBE_COUNT]
     probes=[]
@@ -81,6 +112,7 @@ def audit(review, labels, clients, notify=lambda *_:None):
     block_n=len(p["blocks"])
     counts={"denominator":len(positives),"crossref_registered":len(indexed),
             "alias_resolved":len(aliases),
+            "alternate_exact_index_matches":sum(any(a["status"]=="exact_index_match" for a in r.get("alternate_registry",[])) for r in rows),
             "missing_or_unavailable":len(positives)-len(indexed)-len(aliases),
             "in_year_range":sum(r["date_in_range"] for r in indexed),
             "eligible_type":sum(r["type_eligible"] for r in indexed),
@@ -105,7 +137,8 @@ def main():
     args=p.parse_args();require(not args.output.exists(),"Do not overwrite")
     data=args.labels.read_bytes();counts,labels,conflicts=checked_labels(data,args.review)
     with httpx.Client(timeout=20,follow_redirects=False,headers={"User-Agent":"AgentStudioResearch/0.9.1-audit"}) as c:
-        clients={k:PacedClient(c,min_interval=2,max_cooldown=60) for k in ("Crossref","DBLP")}
+        clients={k:PacedClient(c,min_interval=2,max_cooldown=60) for k in ("Crossref","DBLP","DataCite")}
+        clients["Crossref agency"]=clients["Crossref"]
         result=audit(args.review,labels,clients,lambda stage,msg:print(stage,msg,flush=True))
     result.update(dataset_commit=DATASET_COMMIT,label_sha256=sha(data),label_counts=counts,
                   label_blob=COHORT[args.review]["blob"],plan_sha256=sha(canonical(plan(args.review))))

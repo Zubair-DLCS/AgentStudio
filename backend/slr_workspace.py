@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from backend import slr, slr_sessions, discovery_v5
+from backend import slr, slr_sessions, discovery_v5, discovery_v6
 from backend.providers import generate
 from backend.slr_citations import recommendations, check_source_map
 from backend.slr_review import blank, criteria_checked, packet_cases, compare, third_template, resolve
@@ -241,6 +241,16 @@ class DiscoveryV5Request(BaseModel):
 
 @router.post("/discovery-v5")
 def start_discovery_v5(request: DiscoveryV5Request):
+    return start_discovery(request, discovery_v5.run_live)
+
+
+@router.post("/discovery-v6")
+def start_discovery_v6(request: DiscoveryV5Request):
+    """Opt-in experimental coverage-first search; same consent and lock."""
+    return start_discovery(request, lambda plan,notify:discovery_v6.live(plan,notify)[0])
+
+
+def start_discovery(request, run):
     """Opt-in metadata discovery, with explicit external service consent."""
     if not request.allow_external:
         raise HTTPException(400, "External scholarly search requires consent")
@@ -253,7 +263,7 @@ def start_discovery_v5(request: DiscoveryV5Request):
     queue = Queue()
     def worker():
         try:
-            report = discovery_v5.run_live(request.plan,
+            report = run(request.plan,
                 lambda stage,message:queue.put({"stage":stage,"message":message}))
             queue.put({"stage":"result","report":report,
                        "report_sha256":slr.sha(slr.canonical(report))})

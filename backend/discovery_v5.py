@@ -241,18 +241,19 @@ def references(seed, client):
     ids=list(dict.fromkeys(d for row in rows if (d:=doi_value(row.get("DOI"))) and d!=seed))
     return ids[:GRAPH_EDGES],{"response_sha256":sha(r.content),"available_dois":len(ids),"truncated":len(ids)>GRAPH_EDGES}
 
-def discover(plan,clients,notify=lambda *_:None):
+def discover(plan,clients,notify=lambda *_:None, *, strategy=None):
     checked_plan(plan)
-    ls=lanes(plan); p=plan["eligibility"]; years=p["year_range"]
+    ls=strategy.lanes(plan) if strategy else lanes(plan); p=plan["eligibility"]; years=p["year_range"]
+    pages=strategy.pages if strategy else PAGES
     records={}; searches=[]; inactive=set(); cursors={}; signatures=defaultdict(set)
     first150=set()
     # Interleave all lanes before any gets a second page. Preserve short pages,
     # repeat detection, raw row counts, and failures rather than resampling.
-    for page in range(PAGES):
+    for page in range(pages):
         for i,l in enumerate(ls):
             if i in inactive:continue
             provider=l["provider"]; client=clients["Crossref"] if provider.startswith("Crossref") else clients[provider]
-            url,params=request(l,years,page,cursors.get(i))
+            url,params=(strategy.request if strategy else request)(l,years,page,cursors.get(i))
             log={"lane":i,"provider":provider,"page":page,"params":params,"requested":ROWS,"returned":0,"status":"failed"}
             searches.append(log)
             notify("search",f"{provider} lane {i+1}, page {page+1}")
@@ -261,15 +262,18 @@ def discover(plan,clients,notify=lambda *_:None):
                 log.update(http_status=r.status_code,
                            response_content_type=r.headers.get("content-type","")[:100],
                            response_sha256=sha(r.content))
-                rows,total,cursor=parse_page(provider,r)
+                rows,total,cursor=(strategy.parse if strategy else parse_page)(provider,r)
                 sig=sha(canonical([d for d,t in rows]))
                 require(sig not in signatures[i],"Repeated search page")
                 signatures[i].add(sig)
                 log.update(status="completed",returned=len(rows),total=total,response_sha256=sha(r.content),
                            invalid_dois=sum(d is None for d,t in rows))
+                feature_body=r.json() if strategy else None
                 for rank,(d,t) in enumerate(rows):
-                    add(records,d,t,{"kind":"search","provider":provider,"lane":i,"page":page,"rank":rank,
-                                     "response_sha256":log["response_sha256"]})
+                    origin={"kind":"search","provider":provider,"lane":i,"page":page,"rank":rank,
+                            "response_sha256":log["response_sha256"]}
+                    if strategy:origin.update(strategy.features(provider,feature_body,rank,t,plan["blocks"]))
+                    add(records,d,t,origin)
                     if page==0 and i<3 and d:first150.add(d)
                 if len(rows)<ROWS or (page+1)*ROWS>=total:
                     inactive.add(i);log["stop"]="exhausted_or_short_page"
@@ -280,7 +284,7 @@ def discover(plan,clients,notify=lambda *_:None):
             except Exception as exc:
                 log.update(status="failed",**failure(exc));inactive.add(i)
     pregraph=set(records)
-    ordered=ranked(records,plan["blocks"])
+    ordered=(strategy.ranked if strategy else ranked)(records,plan["blocks"])
     initial_ids=verification_order(ordered,ls)
     for i,d in enumerate(initial_ids):
         notify("verify",f"{i+1}/{len(initial_ids)}")
@@ -290,7 +294,7 @@ def discover(plan,clients,notify=lambda *_:None):
     for d in initial_ids:
         r=records[d]; title=r.get("metadata",{}).get("title","")
         if (r["status"]=="retrieval_deferred" and d not in blocked and not REVIEW.search(title)
-                and concept_count(title,plan["blocks"])==len(plan["blocks"])
+                and (strategy.graph_eligible(r,plan["blocks"]) if strategy else concept_count(title,plan["blocks"])==len(plan["blocks"]))
                 and not d.startswith("10.48550/arxiv.")):
             seeds.append(d)
             if len(seeds)==GRAPH_SEEDS:break
@@ -308,9 +312,9 @@ def discover(plan,clients,notify=lambda *_:None):
         notify("graph_verify",d)
         records[d].update(verify(d,p,clients["Crossref"]))
     unavailable=sum(r["status"]=="metadata_unavailable" for r in records.values())
-    return {"schema":SCHEMA,"engine_version":ENGINE_VERSION,"plan":plan,"plan_sha256":sha(canonical(plan)),"lane_sha256":sha(canonical(ls)),"notice":NOTICE,
-            "budget":{"rows_per_page":ROWS,"pages_per_lane":PAGES,"lanes":len(ls),
-                      "nominal_search_rows":len(ls)*ROWS*PAGES,"initial_exact":VERIFY_LIMIT,
+    return {"schema":SCHEMA,"engine_version":strategy.version if strategy else ENGINE_VERSION,"plan":plan,"plan_sha256":sha(canonical(plan)),"lane_sha256":sha(canonical(ls)),"notice":NOTICE,
+            "budget":{"rows_per_page":ROWS,"pages_per_lane":pages,"lanes":len(ls),
+                      "nominal_search_rows":len(ls)*ROWS*pages,"initial_exact":VERIFY_LIMIT,
                       "graph_seeds":GRAPH_SEEDS,"graph_edges_per_seed":GRAPH_EDGES,"graph_exact":GRAPH_VERIFY},
             "lanes":ls,"searches":searches,"matched_budget_dois":sorted(first150),
             "search_candidate_dois":sorted(pregraph),"initial_verified_attempts":initial_ids,

@@ -167,3 +167,43 @@ denominators are unchanged. Conflicting labels are excluded by the existing
 loader and reported separately (five computing DOI conflicts in the pinned
 dataset). Neither successful alias resolution nor CI success demonstrates
 scientific retrieval acceptance.
+
+## V6 coverage-first development arm
+
+The V5.3 workflow completed all three standard jobs, retrieving 5/135
+known DOI positives (one retained), while the source-aligned environmental
+experiment returned 5/80 (three verified, two retained). This is not
+scientific acceptance. The computing index audit returned HTTP 404 for two
+included DOI labels. Independent bibliographic evidence:
+
+- 10.1109/vr46266.2020.00-73: DOI printed in the
+  [CWI institutional repository paper](https://ir.cwi.nl/pub/30094/30094.pdf).
+- 10.34190/gbl.20.076: DOI recorded by
+  [Aarhus University](https://pure.au.dk/portal/en/publications/creating-a-more-immersive-and-vr-like-360-degree-video-experience/)
+  and [University of Southern Denmark](https://portal.findresearcher.sdu.dk/en/publications/creating-a-more-immersive-and-vr-like360-degree-video-experience-/).
+
+These items are not corrected, removed, seeded or relabelled. The records
+show bibliographic existence, not eligibility for the source review.
+The registry audit now probes the exact DataCite record and agency endpoint
+on a Crossref 404, explicitly distinguishing registry coverage, alternate
+index confirmation and errors. The original Crossref audit gate stays
+unchanged. No diagnostic record is passed into discovery.
+
+V6 is an opt-in alternative to V5.3, available through
+`POST /research/protocol/discovery-v6` (same schema, consent and shared run lock)
+or `python -m backend.discovery_v6 --plan plan.json --output result.json`.
+It uses at most 12 two-page lanes of 50 rows. Independent topic and outcome
+variants complement paired query lanes. Crossref and Europe PMC request
+available abstracts; bag-of-words concept coverage (not semantic inference)
+and reciprocal rank fusion prioritize verification. Only derived coverage
+features are stored, not search-hit abstract text. Existing exact registry,
+screening, alias quarantine, graph budget and downstream licensing gates
+remain enforced. No labels are supplied to the engine. A configured
+`OPENALEX_API_KEY` or `SEMANTIC_SCHOLAR_API_KEY` replaces deeper lanes, without
+increasing the row budget. Missing credentials are recorded as not configured;
+provider failures remain explicit. No API key is serialized into the ledger.
+The source-aligned computing/environment plans and standard medical plan
+are re-evaluated on the same pinned development labels, not a fresh holdout.
+The original 500 independent full-text labels and prior release acceptance
+criteria are unchanged. Workflows succeeding is not evidence that those
+criteria pass.
