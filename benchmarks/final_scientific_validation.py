@@ -58,6 +58,24 @@ def score(report,labels):
     return {"arms":arms,"providers":providers}
 
 
+def evaluate_frozen(review, data, search=run_live):
+    """Eligibility uses only annotation counts, never positive DOI query seeds."""
+    spec=COHORT[review]
+    counts,labels,conflicts=labels_from_csv(data,spec["blob"])
+    result={"review":review,"review_doi":spec["review_doi"],"dataset_commit":DATASET_COMMIT,
+            "label_blob":spec["blob"],"label_sha256":sha(data),"label_counts":counts,
+            "conflicts":conflicts}
+    if not (counts["distinct_doi_included"] and counts["distinct_doi_excluded"]):
+        # Preserve the frozen cohort and the failure; no search or invented labels.
+        return dict(result, execution_complete=False, evaluation_status="unscoreable_cohort",
+                    reason="No unambiguous positive and negative DOI labels", arms=None, providers=None)
+    report=search(protocol(spec,"expanded"),spec["groups"],
+                  notify=lambda stage,msg:print(stage,msg,flush=True))
+    return dict(result, report=report, execution_complete=report["execution_complete"],
+                evaluation_status="scored" if report["execution_complete"] else "partial_provider_failure",
+                **score(report,labels))
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--review",choices=COHORT,required=True)
@@ -65,16 +83,11 @@ def main():
     p.add_argument("--output",type=Path,required=True)
     a=p.parse_args()
     require(not a.output.exists(),"Do not overwrite")
-    spec=COHORT[a.review]
-    report=run_live(protocol(spec,"expanded"),spec["groups"],notify=lambda stage,msg:print(stage,msg,flush=True))
-    data=a.labels.read_bytes()
-    counts,labels,conflicts=labels_from_csv(data,spec["blob"])
-    result={"review":a.review,"review_doi":spec["review_doi"],"dataset_commit":DATASET_COMMIT,"label_blob":spec["blob"],
-            "label_sha256":sha(data),"label_counts":counts,"conflicts":conflicts,"report":report,**score(report,labels)}
+    result=evaluate_frozen(a.review,a.labels.read_bytes())
     a.output.write_text(json.dumps(result,indent=2,ensure_ascii=False),encoding="utf-8")
-    print(json.dumps({k:v for k,v in result.items() if k!="report"} | {"execution_complete":report["execution_complete"],
-                    "searches":report["searches"]}),flush=True)
-    if not report["execution_complete"]:
+    print(json.dumps({k:v for k,v in result.items() if k!="report"} |
+                    {"searches":result.get("report",{}).get("searches",[])}),flush=True)
+    if not result["execution_complete"]:
         raise SystemExit(1)
 
 
