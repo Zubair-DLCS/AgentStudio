@@ -8,6 +8,8 @@ on:
       - '.github/workflows/phase4-acquire.yml'
       - 'benchmarks/phase4_acquire.py'
       - 'benchmarks/phase4_acquisition_summary.py'
+      - 'benchmarks/phase4_reconcile.py'
+      - 'tests/test_phase4_reconcile.py'
 permissions:
   contents: read
 env:
@@ -33,7 +35,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p acquisition
-          python -u -m benchmarks.phase4_acquire --domain "${{ matrix.domain }}" --output acquisition | tee acquisition/acquisition-log.jsonl
+          python -u -m benchmarks.phase4_acquire --domain "${{ matrix.domain }}" --reserve 5 --output acquisition | tee acquisition/acquisition-log.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -55,9 +57,13 @@ jobs:
         with:
           pattern: phase4-acquire-*
           path: acquired
-      - run: python -u -m benchmarks.phase4_acquisition_summary --root acquired --output acquisition-summary.json
+      - run: python -u -m benchmarks.phase4_reconcile --root acquired --output selected --summary acquisition-summary.json --audit reserve-pool-audit.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase4-acquisition-summary
-          path: acquisition-summary.json
+          path: |
+            acquisition-summary.json
+            reserve-pool-audit.json
+            selected/selection.json
+            selected/phase4-acquire-*/acquisition.json

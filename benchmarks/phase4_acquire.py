@@ -35,6 +35,7 @@ NOTICE = ("Licensed PDF screening candidates only. Publisher metadata and first-
           "do not establish study quality, topical relevance, independent annotation or final corpus inclusion.")
 SEARCH_ROWS = 120
 TARGET = 20
+MAX_RESERVE = 5
 
 
 def canonical_text(value):
@@ -339,7 +340,9 @@ def discover_pool(domain, client):
 
 def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=None, pmc_fetch=fetch_pmc_pdf,
             pool=discover_pool, candidate_screen=None, protocol="agentstudio-phase4b-acquisition-v2",
-            notice=NOTICE):
+            notice=NOTICE, reserve=0):
+    if type(reserve) is not int or not 0 <= reserve <= MAX_RESERVE:
+        raise ValueError("Invalid candidate reserve")
     as_of = as_of or date.today()
     out.mkdir(parents=True, exist_ok=True)
     papers_dir = out / "papers"
@@ -347,7 +350,7 @@ def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=Non
     report = {"protocol": protocol, "domain": domain,
               "python_version": platform.python_version(),
               "commit": os.getenv("GITHUB_SHA"), "as_of": as_of.isoformat(),
-              "notice": notice, "queries": [], "attempts": [], "papers": [], "complete": False}
+              "notice": notice, "reserve": reserve, "queries": [], "attempts": [], "papers": [], "complete": False}
     queries, candidates, search_metadata = pool(domain, client)
     report["queries"] = queries
     seen_hashes = set()
@@ -406,7 +409,7 @@ def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=Non
             seen_hashes.add(pdf_hash)
             attempt["status"] = "acquired"
             attempt["pdf_sha256"] = pdf_hash
-            if len(report["papers"]) == TARGET:
+            if len(report["papers"]) == TARGET + reserve:
                 break
         except Exception as exc:
             attempt["status"] = "acquisition_failed"
@@ -420,7 +423,7 @@ def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=Non
             print(json.dumps(attempt, ensure_ascii=False), flush=True)
             (out / "acquisition.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     report["counts"] = dict(Counter(a["status"] for a in report["attempts"]))
-    report["complete"] = len(report["papers"]) == TARGET
+    report["complete"] = TARGET <= len(report["papers"]) <= TARGET + reserve
     # A blank packet explicitly records work NOT done. Never emit dummy independent reviews.
     packet = {"domain": domain, "notice": "Blank screening and annotation intake; no gold labels supplied.",
               "papers": [{"paper_id": p["paper_id"], "doi": p["doi"], "title": p["title"],
@@ -439,12 +442,13 @@ def main():
     p.add_argument("--domain", required=True, choices=DOMAINS)
     p.add_argument("--output", required=True, type=Path)
     p.add_argument("--focused", action="store_true", help="Use pre-freeze conservative title prescreen")
+    p.add_argument("--reserve", type=int, choices=range(MAX_RESERVE + 1), default=0)
     args = p.parse_args()
-    options = {}
+    options = {"reserve": args.reserve}
     if args.focused:
         from benchmarks.phase4_focus import discover_focused, focused_screen, NOTICE as focus_notice
-        options = {"pool": discover_focused, "candidate_screen": focused_screen,
-                   "protocol": "agentstudio-phase4b-focused-v1", "notice": focus_notice + " " + NOTICE}
+        options.update({"pool": discover_focused, "candidate_screen": focused_screen,
+                   "protocol": "agentstudio-phase4b-focused-v1", "notice": focus_notice + " " + NOTICE})
     with httpx.Client(timeout=httpx.Timeout(20, read=30), follow_redirects=False,
                       headers={"User-Agent": "AgentStudioResearch/0.2"}) as client:
         report = acquire(args.domain, args.output, client, **options)

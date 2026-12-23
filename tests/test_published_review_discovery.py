@@ -9,6 +9,11 @@ class PublishedReviewTests(unittest.TestCase):
             baseline, expanded = protocol(s), protocol(s, "expanded")
             validate_protocol(baseline)
             validate_protocol(expanded)
+            diversified = protocol(s, "diversified")
+            validate_protocol(diversified)
+            self.assertEqual(sum(q["rows"] for q in diversified["queries"]), 150)
+            self.assertEqual(len(diversified["queries"]), 6)
+            self.assertEqual(diversified["seed_dois"], [])
             self.assertEqual(sum(q["rows"] for q in baseline["queries"]), 75)
             self.assertEqual(sum(q["rows"] for q in expanded["queries"]), 150)
             self.assertEqual([q["query"] for q in baseline["queries"]],
