@@ -218,3 +218,11 @@ metadata-only discovery, not simulated scientific claims. Inspect the ledger and
 evidence, then download a Word draft, JSON trace, canonical ledger or blank
 independent-review packets. The original workspace remains available.
 See [workspace instructions and validation protocol](docs/systematic-review-workspace.md).
+
+### Research-prototype release candidate
+
+See [release-candidate documentation](docs/release-candidate.md) for the
+opt-in federated metadata search, scientific evaluation, installation and
+release checklist. These capabilities do not establish autonomous systematic
+review readiness; prior retrieval recall has been low. All existing licensing,
+provenance and human-review requirements remain in force.
