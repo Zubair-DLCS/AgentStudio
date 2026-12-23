@@ -54,3 +54,30 @@ with denominators, actual rows and missing metadata. This is a bounded
 metadata-only comparison, not an exhaustive SLR, hidden label set, full-text
 benchmark or replacement for the failed final acceptance gate. No data from
 the new cohort will be used to tune these plans after execution.
+
+## Experimental production retrieval option
+The opt-in `agentstudio-slr-protocol-v4` accepts explicit Crossref
+`search_field` values `bibliographic` or `title` per lane, alongside the
+existing domain-specific Europe PMC and OpenAlex query lanes. OpenAlex
+still requires the owner's configured API key. All prior protocol versions
+and their frozen queries retain their original semantics. For v4, the
+field is part of the hashed protocol; the same text may be used in two
+different fields with separately accounted row budgets. The aggregate
+150-row cap, exact DOI verification, per-registry fusion (not per field),
+all screening, licensing, evidence, and provenance gates are unchanged.
+A v4 execution with unavailable exact metadata is explicitly incomplete;
+the partial ledger remains available. Successful search is not proof of
+recall, human inclusion, or scientific acceptance.
+
+Example three-lane query array in a v4 protocol (other protocol fields
+are unchanged):
+```json
+[
+  {"database":"Crossref","query":"Wilson disease therapy","rows":50,"search_field":"bibliographic"},
+  {"database":"Crossref","query":"Wilson disease therapy","rows":50,"search_field":"title"},
+  {"database":"Europe PMC","query":"TITLE_ABS:\"Wilson disease\" AND TITLE_ABS:treatment","rows":50}
+]
+```
+The API and CLI accept the versioned protocol. This is not the default
+browser UI strategy and the live comparison must be evaluated before any
+default is changed.

@@ -25,6 +25,7 @@ from backend.synthesis import synthesize, quarantine_passage
 VERSION = "agentstudio-slr-protocol-v1"
 MULTI_VERSION = "agentstudio-slr-protocol-v2"
 FUSION_VERSION = "agentstudio-slr-protocol-v3"
+FIELDED_VERSION = "agentstudio-slr-protocol-v4"
 DATABASES = ("Crossref", "Europe PMC", "OpenAlex")
 NOTICE = ("Bounded, reproducible preliminary review draft. Search result caps and unavailable full text "
           "limit recall. Metadata/title screening is not independent full-text eligibility or quality assessment. "
@@ -70,16 +71,20 @@ def validate_protocol(p):
     fields = {"protocol", "research_question", "queries", "seed_dois", "year_range",
               "eligible_types", "include_title_any", "exclude_title_any", "max_retrieval",
               "max_passages_per_paper", "max_evidence_passages"}
-    require(isinstance(p, dict) and set(p) == fields and p["protocol"] in (VERSION, MULTI_VERSION, FUSION_VERSION), "Invalid protocol fields/version")
+    require(isinstance(p, dict) and set(p) == fields and p["protocol"] in (VERSION, MULTI_VERSION, FUSION_VERSION, FIELDED_VERSION), "Invalid protocol fields/version")
     require(isinstance(p["research_question"], str) and 5 <= len(p["research_question"].strip()) <= 1500,
             "Invalid research question")
     q = p["queries"]
     query_fields = {"query", "rows"} if p["protocol"]==VERSION else {"query", "rows", "database"}
-    require(isinstance(q, list) and len(q) <= 10 and all(isinstance(x, dict) and set(x) == query_fields
+    def valid_fields(x):
+        if p["protocol"] == FIELDED_VERSION and x.get("database") == "Crossref":
+            return set(x) == query_fields | {"search_field"} and x["search_field"] in ("bibliographic", "title")
+        return set(x) == query_fields
+    require(isinstance(q, list) and len(q) <= 10 and all(isinstance(x, dict) and valid_fields(x)
                 and x.get("database", "Crossref") in DATABASES
                 and isinstance(x["query"], str) and 3 <= len(x["query"].strip()) <= 250
                 and type(x["rows"]) is int and 1 <= x["rows"] <= 100 for x in q), "Invalid scholarly database queries")
-    require(len({(x.get("database","Crossref"),x["query"].strip()) for x in q}) == len(q), "Duplicate query")
+    require(len({(x.get("database","Crossref"),x.get("search_field","bibliographic"),x["query"].strip()) for x in q}) == len(q), "Duplicate query")
     require(sum(x["rows"] for x in q) <= 150, "Total database row budget exceeds 150")
     seeds = p["seed_dois"]
     require(isinstance(seeds, list) and len(seeds) <= 20 and all(isinstance(d, str) and doi_value(d) == d for d in seeds)
@@ -254,7 +259,9 @@ def counts(report):
 def search_parameters(q, lo, hi):
     database = q.get("database", "Crossref")
     if database == "Crossref":
-        return BASE + "/works", {"query.bibliographic":q["query"],"rows":q["rows"],
+        field = q.get("search_field", "bibliographic")
+        require(field in ("bibliographic", "title"), "Invalid Crossref search field")
+        return BASE + "/works", {"query."+field:q["query"],"rows":q["rows"],
                     "filter":f"from-pub-date:{lo}-01-01,until-pub-date:{hi}-12-31"}
     if database == "Europe PMC":
         return "https://www.ebi.ac.uk/europepmc/webservices/rest/search", {
@@ -322,7 +329,7 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
         except Exception as exc:
             info.update(failure(exc))
     report["records"] = list(by_doi.values())
-    if protocol["protocol"] == FUSION_VERSION:
+    if protocol["protocol"] in (FUSION_VERSION, FIELDED_VERSION):
         # Reciprocal-rank fusion, one best rank per database. Repeating a
         # query in one registry cannot manufacture cross-registry agreement.
         from fractions import Fraction
@@ -397,6 +404,12 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
             report["draft_status"] = "synthesis_failed"
             report["draft_error"] = failure(exc)
     report["execution_complete"] = report["search_complete"] and report["draft_status"] != "synthesis_failed"
+    if protocol["protocol"] == FIELDED_VERSION:
+        # An unavailable exact record is neither an exclusion nor a verified
+        # hit. Preserve the partial report but fail the new protocol closed.
+        report["metadata_verification_complete"] = not any(
+            r["status"] == "metadata_unavailable" for r in report["records"])
+        report["execution_complete"] = report["execution_complete"] and report["metadata_verification_complete"]
     report["finished_at"] = datetime.now(timezone.utc).isoformat()
     return report
 
