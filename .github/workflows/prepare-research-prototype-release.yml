@@ -1,0 +1,57 @@
+name: Prepare research prototype draft release
+on:
+  push:
+    branches: ['validation/research-prototype-main']
+    paths: ['.github/workflows/prepare-research-prototype-release.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: 'a0e05e1c6d2c0d449e46e0c8ebeeec4c9fd9bb8f'
+      TAG: 'research-prototype-2026.12.23'
+      RUN_IDS: '51272718485 51273053825 51273050549 51273046817 51273043268 51273039689 51273035684 51273032404 51273028742 51273025029 51273021296 51273017211 51273013175 51273009547 51273005538 51273002637 51272999202'
+    steps:
+      - name: Create unpublished draft with exact run links
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/git/ref/heads/main --jq .object.sha)" = "$TARGET"
+          cat > notes.md <<'RELEASE_NOTES'
+          # AgentStudio research prototype — 23 December 2026
+          
+          This draft pre-release targets the exact merged commit a0e05e1c6d2c0d449e46e0c8ebeeec4c9fd9bb8f. It is for research and experimentation, not a scientifically validated autonomous systematic-review system.
+          
+          ## Included
+          - Multi-registry discovery (Crossref, Europe PMC, OpenAlex in existing protocols; optional federated Semantic Scholar and DataCite).
+          - Bounded pagination and citation expansion, independent-review and evidence-validation infrastructure.
+          - Preserved PDF licensing, provenance, hash, and scientific gates.
+          - Installation and limitations: [release-candidate documentation](https://github.com/Zubair-DLCS/AgentStudio/blob/a0e05e1c6d2c0d449e46e0c8ebeeec4c9fd9bb8f/docs/release-candidate.md).
+          
+          ## Evidence and limits
+          Post-merge CI: 140 backend tests passed, frontend, browser and container checks passed. Previous exact-tree candidate verification: Phase 5 equal-budget recovery 14/62 Crossref, 10/62 basic fusion, 12/62 domain fusion; untouched cohort best 1/349; Phase 6 pagination 3/143. Final candidate comparison incomplete: 0/46 Crossref versus 2/46 partial federation (both recovered through Europe PMC); five of six Semantic Scholar lanes returned 429 and Kapuka annotations contained no unambiguous positive DOI. Actual independent human screening and evidence validation are not completed. Do not weaken or bypass gates. These are prior candidate measurements; the post-merge run outcomes are listed below. Full scientific metrics and artifacts are linked from the runs and [PR #15 verification](https://github.com/Zubair-DLCS/AgentStudio/pull/15#issuecomment-7983260716).
+          
+          ## Post-merge workflows
+          RELEASE_NOTES
+          printf '\n| Workflow | Status | Run |\n|---|---|---|\n' >> notes.md
+          for id in $RUN_IDS; do
+            row=$(gh api "repos/$GH_REPO/actions/runs/$id" --jq '[.name,.status,.conclusion,.head_sha,.html_url] | @tsv')
+            IFS=$'\t' read -r name status conclusion head url <<< "$row"
+            # Use JSON extraction below, avoiding empty TSV fields.
+            data=$(gh api "repos/$GH_REPO/actions/runs/$id")
+            test "$(jq -r .head_sha <<< "$data")" = "$TARGET"
+            name=$(jq -r .name <<< "$data")
+            status=$(jq -r 'if .status == "completed" then .conclusion else .status end' <<< "$data")
+            url=$(jq -r .html_url <<< "$data")
+            printf '| %s | %s | [Run](%s) |\n' "$name" "$status" "$url" >> notes.md
+          done
+          printf '\nA successful execution is not proof of scientific readiness. This draft is not published.\n' >> notes.md
+          existing=$(gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")
+          test -z "$existing" || { echo "Release with this tag already exists; refusing to overwrite."; exit 1; }
+          gh api --method POST "repos/$GH_REPO/releases" -f tag_name="$TAG" -f target_commitish="$TARGET" -f name="AgentStudio research prototype — 2026.12.23" -F draft=true -F prerelease=true -f make_latest=false -f body=@notes.md --jq '{id,tag_name,target_commitish,draft,prerelease,html_url}'
+          
