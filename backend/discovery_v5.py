@@ -19,7 +19,8 @@ SCHEMA = "agentstudio-discovery-v5"
 DOMAINS = ("computing", "medicine", "environment", "general")
 ROWS, PAGES, VERIFY_LIMIT, GRAPH_SEEDS, GRAPH_EDGES, GRAPH_VERIFY = 50, 3, 60, 3, 25, 20
 EP = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
-DBLP = "https://dblp.org/search/publ/api"
+DBLP = "https://api.dblp.org/v1/search/publ/api"
+ENGINE_VERSION = "5.1"
 REVIEW = re.compile(r"\b(review|survey|meta[- ]analysis|mapping study|bibliometric)\b", re.I)
 NOTICE = ("Candidate discovery, not a completed systematic review. Unverified records, unknown eligibility, "
           "and unavailable metadata remain explicit. No PDF permission or evidence is inferred.")
@@ -49,22 +50,22 @@ def validate_shape(plan):
 def lanes(plan):
     checked_plan(plan)
     blocks=plan["blocks"]
-    # Primary, one-synonym-at-a-time, then all-alternate. Bounded, deterministic,
-    # and not learned from the evaluation labels or previously retrieved titles.
+    # The first block denotes the central topic; later blocks refine it.
+    # Alternate synonyms and deliberately relax secondary outcomes in some
+    # lanes. This improves diversity without reading labels or hit text.
     primary=tuple(b[0] for b in blocks)
-    variants=[primary]
-    for i,b in enumerate(blocks):
-        for t in b[1:]:
-            variants.append(primary[:i]+(t,)+primary[i+1:])
-    variants.append(tuple(b[-1] for b in blocks))
-    texts=list(dict.fromkeys(" ".join(v) for v in variants))
+    first_alt=tuple(b[min(1,len(b)-1)] for b in blocks)
+    text=" ".join(primary); alternate=" ".join(first_alt)
     boolean=" AND ".join("TITLE_ABS:("+" OR ".join('"'+t+'"' for t in b)+")" for b in blocks)
-    native=("DBLP",texts[0]) if plan["domain"]=="computing" else ("Europe PMC",boolean)
-    raw=[("Crossref title",texts[0]),native,("Crossref bibliographic",texts[0])]
-    raw += [("Crossref title",t) for t in texts[1:3]]
-    raw += [("Crossref bibliographic",t) for t in texts[-2:] if t!=texts[0]]
-    if plan["domain"]=="computing" and len(texts)>1:
-        raw.append(("DBLP",texts[-1]))
+    core="TITLE_ABS:("+" OR ".join('"'+t+'"' for t in blocks[0])+")"
+    native=("DBLP",text) if plan["domain"]=="computing" else ("Europe PMC",boolean)
+    raw=[("Crossref title",text),native,("Crossref bibliographic",alternate)]
+    # Deep lanes cover alternative outcomes and the topic without an outcome
+    # term. A sparse title is not sufficient evidence of exclusion.
+    raw += [("Crossref title",blocks[0][0]),("Crossref title",blocks[0][min(1,len(blocks[0])-1)]),
+            ("Crossref bibliographic"," ".join([blocks[0][-1],*primary[1:]])),
+            ("Crossref bibliographic"," ".join([*primary[:-1],blocks[-1][-1]]))]
+    raw += [("DBLP",alternate) if plan["domain"]=="computing" else ("Europe PMC",core)]
     return [{"provider":p,"query":q} for p,q in list(dict.fromkeys(raw))[:8]]
 
 def request(lane, years, page, cursor=None):
@@ -76,7 +77,7 @@ def request(lane, years, page, cursor=None):
             "filter":f"from-pub-date:{lo}-01-01,until-pub-date:{hi}-12-31",
             "select":"DOI,title,published,type"}
     if p=="DBLP":
-        return DBLP,{"q":q,"format":"json","h":ROWS,"f":page*ROWS,"c":0}
+        return DBLP,{"q":q,"format":"json","h":ROWS,"f":page*ROWS,"c":0,"app":"AgentStudio_0.9.1"}
     require(p=="Europe PMC","Invalid lane")
     return EP,{"query":f"({q}) AND FIRST_PDATE:[{lo}-01-01 TO {hi}-12-31]",
                "pageSize":ROWS,"format":"json","resultType":"lite","cursorMark":cursor or "*"}
@@ -130,6 +131,33 @@ def ranked(records,blocks):
         return (-coverage,-score,r["doi"])
     return sorted(records.values(),key=key)
 
+def verification_order(ordered, lanes):
+    """Half topical rank; half round-robin lane rank, then fill any remainder."""
+    ids=[r["doi"] for r in ordered[:VERIFY_LIMIT//2]]
+    seen=set(ids)
+    pools=[]
+    for i in range(len(lanes)):
+        entries=[]
+        for row in ordered:
+            ranks=[o["page"]*ROWS+o["rank"] for o in row["origins"]
+                   if o["kind"]=="search" and o["lane"]==i]
+            if ranks:entries.append((min(ranks),row["doi"]))
+        pools.append(iter(sorted(entries)))
+    while len(ids)<VERIFY_LIMIT and pools:
+        live=[]
+        for pool in pools:
+            for _,d in pool:
+                if d not in seen:
+                    ids.append(d);seen.add(d);live.append(pool)
+                    break
+            if len(ids)==VERIFY_LIMIT:break
+        pools=live
+    for row in ordered:
+        if len(ids)>=VERIFY_LIMIT:break
+        if row["doi"] not in seen:ids.append(row["doi"]);seen.add(row["doi"])
+    return ids
+
+
 def references(seed, client):
     r=client.get(BASE+"/works/"+quote(seed,safe="/"))
     m=read_response(r)["message"]
@@ -155,7 +183,11 @@ def discover(plan,clients,notify=lambda *_:None):
             searches.append(log)
             notify("search",f"{provider} lane {i+1}, page {page+1}")
             try:
-                r=client.get(url,params=params); rows,total,cursor=parse_page(provider,r)
+                r=client.get(url,params=params)
+                log.update(http_status=r.status_code,
+                           response_content_type=r.headers.get("content-type","")[:100],
+                           response_sha256=sha(r.content))
+                rows,total,cursor=parse_page(provider,r)
                 sig=sha(canonical([d for d,t in rows]))
                 require(sig not in signatures[i],"Repeated search page")
                 signatures[i].add(sig)
@@ -175,7 +207,7 @@ def discover(plan,clients,notify=lambda *_:None):
                 log.update(status="failed",**failure(exc));inactive.add(i)
     pregraph=set(records)
     ordered=ranked(records,plan["blocks"])
-    initial_ids=[r["doi"] for r in ordered[:VERIFY_LIMIT]]
+    initial_ids=verification_order(ordered,ls)
     for i,d in enumerate(initial_ids):
         notify("verify",f"{i+1}/{len(initial_ids)}")
         records[d].update(verify(d,p,clients["Crossref"]))
@@ -202,7 +234,7 @@ def discover(plan,clients,notify=lambda *_:None):
         notify("graph_verify",d)
         records[d].update(verify(d,p,clients["Crossref"]))
     unavailable=sum(r["status"]=="metadata_unavailable" for r in records.values())
-    return {"schema":SCHEMA,"plan":plan,"plan_sha256":sha(canonical(plan)),"notice":NOTICE,
+    return {"schema":SCHEMA,"engine_version":ENGINE_VERSION,"plan":plan,"plan_sha256":sha(canonical(plan)),"lane_sha256":sha(canonical(ls)),"notice":NOTICE,
             "budget":{"rows_per_page":ROWS,"pages_per_lane":PAGES,"lanes":len(ls),
                       "nominal_search_rows":len(ls)*ROWS*PAGES,"initial_exact":VERIFY_LIMIT,
                       "graph_seeds":GRAPH_SEEDS,"graph_edges_per_seed":GRAPH_EDGES,"graph_exact":GRAPH_VERIFY},
@@ -210,6 +242,8 @@ def discover(plan,clients,notify=lambda *_:None):
             "search_candidate_dois":sorted(pregraph),"initial_verified_attempts":initial_ids,
             "graph_seeds":seeds,"graph_searches":graph,"graph_new_dois":graph_new,
             "records":list(records.values()),"metadata_unavailable":unavailable,
+            "metadata_failures":[{"doi":r["doi"],"error_type":r.get("error_type"),"http_status":r.get("http_status")}
+                                 for r in records.values() if r["status"]=="metadata_unavailable"],
             "execution_complete":all(s["status"]=="completed" for s in searches+graph) and not unavailable,
             "review_ready":False}
 

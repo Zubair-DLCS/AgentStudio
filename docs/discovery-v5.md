@@ -78,3 +78,54 @@ outside the denominator. Re-run reproducibility means identical frozen
 protocol and source hashes, not identical changing live-provider rankings.
 No previous acceptance gate is replaced. The 500 independent human
 full-text evidence labels remain outstanding.
+
+## V5.1 failure investigation and follow-up (23 December 2026)
+The original v5 results are preserved at commit
+`9bd3d47375dd09cc5ab1738ba5c9d5a20f97d785`. In that live run,
+the 150-row baseline found 1/135, expanded search found 4/135,
+and backward citations provided zero additional positives. One computing
+job was incomplete: both DBLP queries raised JSON decoding errors and one
+exact metadata lookup was unavailable. The other two jobs completed.
+Successful job execution was not sufficient scientific recall.
+
+### Benchmark provenance and scope
+The upstream pinned composition scripts link to the original public
+screening data: [Sanchez-Acedo Zenodo](https://zenodo.org/records/7973865),
+[Wolters included RIS](https://osf.io/hy8qe/),
+and [Low supplementary data](https://zenodo.org/records/10468688).
+The label files have 61, 19 and 80 included *rows*, respectively.
+The scoreable DOI sets are 41, 14 and 80 after removing missing and
+conflicting identifiers. They are not exhaustive original search
+universes; the source review search engines, dates, and original decisions
+cannot be inferred from this normalized ID-only dataset. No denominator
+is silently altered because a provider cannot recover a DOI.
+
+The separate `benchmarks.discovery_index_audit` script enumerates all
+135 unambiguous DOI positives against exact Crossref registration, dates,
+types, title and deposited abstract concept coverage, and a deterministic
+sample of up to 12 title-based lookup probes per cohort. The computing
+sample is also probed in DBLP. Those exact known-title searches are
+explicitly oracle diagnostics rather than genuine discovery. The artifacts
+are never imported into the production engine, and failure to recover a
+known title in the first ten rows is not proof of index absence.
+Original source files are linked, not independently adjudicated again.
+
+### Repairs
+- DBLP announced its new automated API host on 16 December 2026.
+  Migrate to [the documented v1 publications route](https://blog.dblp.org/2026/12/16/introducing-our-new-dedicated-home-for-automated-api-access-to-dblp/)
+  and identify the application consistently. Keep one-second request
+  spacing, strict JSON shape and bounded retry; never bypass the old
+  website's firewall or count HTML as results.
+- Each live page records status, content type and a content hash so
+  malformed responses are distinguishable from HTTP throttling.
+- Topic-only and alternate concept lanes reduce the requirement that
+  outcome words occur in every title. A separate rank-based diversity
+  queue uses half the initial verification capacity to cover search lanes
+  rather than concentrating on two-block title matches.
+- Preserve the 150-row paired budget, 1,200-row ceiling, exact metadata
+  and citation limits, hash plan and compiled lanes, and retain
+  missing metadata failures. No labels or known titles enter retrieval.
+
+The re-run uses the same three public cohorts. This is an exploratory
+development re-evaluation, not another independent holdout. An untouched
+prospective study remains necessary before any readiness claim.

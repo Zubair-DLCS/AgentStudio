@@ -1,0 +1,38 @@
+name: Discovery benchmark registry and query-index audit
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'benchmarks/discovery_index_audit.py'
+      - 'tests/test_discovery_index_audit.py'
+      - '.github/workflows/discovery-index-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        review: [Sanchez-Acedo_2023, Wolters_2018, Low_2023]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Download pinned annotation files
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: curl -fLsS --retry 2 "https://raw.githubusercontent.com/asreview/synergy-dataset/7efde4a37bed9e8d71f19421b90eae3485184c4d/datasets/$REVIEW/${REVIEW}_ids.csv" -o labels.csv
+      - name: Audit exact registry coverage and known-title query probes
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: python -u -m benchmarks.discovery_index_audit --review "$REVIEW" --labels labels.csv --output registry-audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: registry-index-audit-${{ matrix.review }}
+          path: registry-audit.json

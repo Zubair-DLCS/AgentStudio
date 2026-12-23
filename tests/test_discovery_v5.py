@@ -110,3 +110,37 @@ def test_api_consent_and_stream():
         r=c.post("/research/protocol/discovery-v5",json={"plan":p,"allow_external":True})
     assert r.status_code==200 and '"stage": "result"' in r.text
     run.assert_called_once()
+
+
+def test_dblp_migrated_host_and_app_identification():
+    url, params=v5.request({"provider":"DBLP","query":"virtual reality journalism"},[1900,2023],1)
+    assert url=="https://api.dblp.org/v1/search/publ/api"
+    assert params["format"]=="json" and params["f"]==50
+    assert params["app"]=="AgentStudio_0.9.1"
+
+
+def test_relaxed_topic_lanes_and_diverse_verification():
+    p=plan("Low_2023")
+    ls=v5.lanes(p)
+    assert any(lane=={"provider":"Crossref title","query":"agroforestry"} for lane in ls)
+    assert any(lane=={"provider":"Crossref title","query":"mixed farming"} for lane in ls)
+    # A lower-ranking unique source lane must get verification capacity.
+    ordered=[{"doi":f"10.1234/lane0-{i}","origins":[{"kind":"search","lane":0,"page":i//50,"rank":i%50}]}
+             for i in range(70)]
+    ordered.append({"doi":"10.1234/lane1","origins":[{"kind":"search","lane":1,"page":0,"rank":0}]})
+    ids=v5.verification_order(ordered,ls)
+    assert len(ids)==60 and len(set(ids))==60 and "10.1234/lane1" in ids
+
+
+def test_html_dblp_response_remains_failed_with_diagnostics():
+    import httpx
+    class HTML(Client):
+        def get(self,url,**kwargs):
+            return httpx.Response(200,headers={"content-type":"text/html"},text="<html>challenge</html>",
+                                  request=httpx.Request("GET",url))
+    c=clients();c["DBLP"]=HTML("DBLP")
+    r=v5.discover(plan("Sanchez-Acedo_2023"),c)
+    failed=[x for x in r["searches"] if x["provider"]=="DBLP"]
+    assert not r["execution_complete"] and all(x["status"]=="failed" for x in failed)
+    assert all(x["response_content_type"]=="text/html" and x["http_status"]==200
+               and len(x["response_sha256"])==64 for x in failed)

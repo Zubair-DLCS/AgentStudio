@@ -46,7 +46,7 @@ COHORT = {
                     "mixed crop livestock farming economic value chain"],
     },
 }
-NOTICE = ("New public-review cohorts, not secret or exhaustive. Candidate recall at 150 nominal search rows "
+NOTICE = ("Re-evaluation of previously used public-review cohorts; development only, not an untouched holdout. Candidate recall at 150 nominal search rows "
           "compares paired budgets; full-pool recall uses more rows and citation edges, not a fair same-cost "
           "comparison. Verified and retained are separate stages. No original acceptance gate is replaced.")
 
@@ -115,14 +115,14 @@ def main():
         report=v5.discover(plan(a.review),clients,lambda stage,msg:print(stage,msg,flush=True))
     result={"review":a.review,"dataset_commit":DATASET_COMMIT,"cohort_sha256":sha(canonical(COHORT)),
             "label_blob":COHORT[a.review]["blob"],"label_sha256":sha(data),"label_counts":counts,"conflicts":conflicts,
-            "notice":NOTICE,"metrics":score(report,base,labels),
+            "notice":NOTICE,"engine_version":v5.ENGINE_VERSION,"lane_sha256":report["lane_sha256"],"metrics":score(report,base,labels),
             "actual_rows":{"baseline":sum(s["returned"] for s in base["searches"]),
                            "redesign_150":sum(s["returned"] for s in report["searches"] if s["page"]==0 and s["lane"]<3),
                            "redesign_full":sum(s["returned"] for s in report["searches"]),
                            "graph_targets":sum(s.get("selected",0) for s in report["graph_searches"])},
-            "failed_searches":[{k:s[k] for k in ("provider","lane","page","status","error_type","http_status") if k in s}
+            "failed_searches":[{k:s[k] for k in ("provider","lane","page","status","error_type","http_status","response_content_type","response_sha256") if k in s}
                                for s in report["searches"] if s["status"]!="completed"],
-            "graph_seed_count":len(report["graph_seeds"]),"metadata_unavailable":report["metadata_unavailable"],
+            "graph_seed_count":len(report["graph_seeds"]),"metadata_unavailable":report["metadata_unavailable"],"metadata_failures":report["metadata_failures"],
             "execution_complete":base["complete"] and report["execution_complete"],"baseline":base,"report":report}
     a.output.write_text(json.dumps(result,indent=2,ensure_ascii=False),encoding="utf-8")
     print(json.dumps({k:v for k,v in result.items() if k not in ("report","baseline")}),flush=True)
