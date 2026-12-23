@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'backend/discovery_v5.py'
       - 'benchmarks/discovery_index_audit.py'
       - 'tests/test_discovery_index_audit.py'
       - '.github/workflows/discovery-index-audit.yml'

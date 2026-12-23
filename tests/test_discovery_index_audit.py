@@ -23,3 +23,22 @@ def test_registry_coverage_and_oracle_isolation():
     assert r["title_probes"]["Crossref title"]=={"matched":1}
     assert not r["execution_complete"]
     assert "oracle" in r["notice"]
+
+
+def test_alias_reported_separately_from_exact_and_missing():
+    import httpx
+    class Aliased(Registry):
+        def get(self,url,**kwargs):
+            if url.endswith(A):
+                return httpx.Response(301,headers={"Location":"/works/"+B},
+                                      request=httpx.Request("GET",url))
+            if url.endswith(B):
+                return response({"message":crossref(B,"Canonical title")},url)
+            return super().get(url,**kwargs)
+    r=audit("Low_2023",{A:1,B:1},{"Crossref":Aliased()})
+    assert r["counts"]["denominator"]==2
+    assert r["counts"]["crossref_registered"]==1
+    assert r["counts"]["alias_resolved"]==1
+    assert r["counts"]["missing_or_unavailable"]==0
+    assert r["alias_records"][0]["canonical_doi"]==B
+    assert r["execution_complete"]

@@ -144,3 +144,63 @@ def test_html_dblp_response_remains_failed_with_diagnostics():
     assert not r["execution_complete"] and all(x["status"]=="failed" for x in failed)
     assert all(x["response_content_type"]=="text/html" and x["http_status"]==200
                and len(x["response_sha256"])==64 for x in failed)
+
+
+class AliasClient:
+    def __init__(self, location="/v1/works/10.1234/two", status=301, body=None, final=B):
+        self.location,self.status,self.body,self.final=location,status,body,final
+        self.calls=[]
+    def get(self,url,**kwargs):
+        import httpx
+        self.calls.append(url)
+        d=url.split("/works/",1)[1]
+        if d==A:
+            return httpx.Response(self.status,json=self.body or {},
+                                  headers={"Location":self.location} if self.location else {},
+                                  request=httpx.Request("GET",url))
+        return response({"message":crossref(self.final,"Canonical title")},url)
+
+
+@pytest.mark.parametrize("location,status,body",[
+    ("/v1/works/10.1234/two",301,None),
+    ("https://api.crossref.org/works/10.1234%2Ftwo",308,None),
+    (None,301,{"message":{"DOI":B}}),
+])
+def test_registry_alias_evidence_and_no_automatic_promotion(location,status,body):
+    c=AliasClient(location,status,body)
+    r=v5.verify(A,plan("Low_2023")["eligibility"],c)
+    assert r["status"]=="metadata_alias_review_required" and "metadata" not in r
+    a=r["alias_resolution"]
+    assert a["canonical_doi"]==B and a["chain"][0]["requested_doi"]==A
+    assert len(a["canonical_response_sha256"])==64
+    assert len(a["chain"][0]["response_sha256"])==64
+    assert len(a["chain"][0]["location_sha256"])==64
+    assert all(x.startswith("https://api.crossref.org/works/") for x in c.calls)
+
+
+@pytest.mark.parametrize("location,body,final",[
+    ("https://evil.example/works/10.1234/two",None,B),
+    ("//evil.example/works/10.1234/two",None,B),
+    ("https://api.crossref.org@evil.example/works/10.1234/two",None,B),
+    ("/works/10.1234/one",None,B),
+    ("/works/10.1234/two?x=1",None,B),
+    ("/works/10.1234/two",{"message":{"DOI":G}},B),
+    ("/works/10.1234/two",None,G),
+])
+def test_invalid_alias_fails_closed(location,body,final):
+    c=AliasClient(location,body=body,final=final)
+    r=v5.verify(A,plan("Low_2023")["eligibility"],c)
+    assert r["status"]=="metadata_unavailable" and "metadata" not in r
+    assert all(x.startswith("https://api.crossref.org/works/") for x in c.calls)
+
+
+def test_alias_not_retained_or_used_as_graph_seed():
+    a={"status":"metadata_alias_review_required","alias_resolution":{
+        "canonical_doi":B,"chain":[],"canonical_response_sha256":"a"*64}}
+    with patch("backend.discovery_v5.verify",return_value=a):
+        r=v5.discover(plan("Low_2023"),clients())
+    assert r["execution_complete"] and not r["review_ready"]
+    assert len(r["metadata_aliases"])==v5.VERIFY_LIMIT
+    assert not r["graph_seeds"]
+    assert score(r,{"dois":[]},{A:1,B:0})["verified"]["recovered"]==0
+    with pytest.raises(ValueError):v5.followup(r,[A])

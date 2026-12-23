@@ -122,7 +122,7 @@ def main():
                            "graph_targets":sum(s.get("selected",0) for s in report["graph_searches"])},
             "failed_searches":[{k:s[k] for k in ("provider","lane","page","status","error_type","http_status","response_content_type","response_sha256") if k in s}
                                for s in report["searches"] if s["status"]!="completed"],
-            "graph_seed_count":len(report["graph_seeds"]),"metadata_unavailable":report["metadata_unavailable"],"metadata_failures":report["metadata_failures"],
+            "graph_seed_count":len(report["graph_seeds"]),"metadata_unavailable":report["metadata_unavailable"],"metadata_failures":report["metadata_failures"],"metadata_aliases":report["metadata_aliases"],
             "execution_complete":base["complete"] and report["execution_complete"],"baseline":base,"report":report}
     a.output.write_text(json.dumps(result,indent=2,ensure_ascii=False),encoding="utf-8")
     print(json.dumps({k:v for k,v in result.items() if k not in ("report","baseline")}),flush=True)

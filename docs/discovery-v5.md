@@ -149,3 +149,21 @@ are accepted by the concept validator; provider syntax and control
 characters remain rejected. The original v5 and v5.1 run results and
 fixed denominators are preserved. The additional comparison is development
 evidence, not an independent holdout or an exact reproduction.
+
+### V5.3 registry alias handling
+
+Crossref's permanent DOI alias responses (301/308) are resolved through a
+bounded chain of registry-only requests. Each hop records the requested DOI,
+target DOI, HTTP status and response/location hashes. The final returned DOI
+must equal the requested canonical target. Off-registry redirects, conflicting
+target identifiers, cycles, excessive hops and malformed records fail closed.
+
+Resolved aliases are explicitly marked `metadata_alias_review_required`, not
+verified or retained papers; they cannot seed citation traversal or follow-up
+PDF acquisition. The standard exact DOI and licensing gates are unchanged.
+Index audit counts distinguish exact registrations, resolved aliases and
+unavailable records. The original benchmark's exact-DOI scores and frozen
+denominators are unchanged. Conflicting labels are excluded by the existing
+loader and reported separately (five computing DOI conflicts in the pinned
+dataset). Neither successful alias resolution nor CI success demonstrates
+scientific retrieval acceptance.

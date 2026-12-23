@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'backend/discovery_v5.py'
       - 'benchmarks/discovery_source_aligned.py'
       - 'tests/test_discovery_source_aligned.py'
       - '.github/workflows/discovery-source-aligned.yml'

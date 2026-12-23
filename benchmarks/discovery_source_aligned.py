@@ -62,7 +62,7 @@ def main():
                            "source_full":sum(s["returned"] for s in r["searches"])},
             "failed_searches":[{k:s[k] for k in ("provider","lane","page","error_type","http_status","response_content_type") if k in s}
                                for s in r["searches"] if s["status"]!="completed"],
-            "metadata_failures":r["metadata_failures"],"execution_complete":base["complete"] and r["execution_complete"],
+            "metadata_failures":r["metadata_failures"],"metadata_aliases":r["metadata_aliases"],"execution_complete":base["complete"] and r["execution_complete"],
             "report":r,"baseline":base}
     a.output.write_text(json.dumps(result,indent=2,ensure_ascii=False),encoding="utf-8")
     print(json.dumps({k:v for k,v in result.items() if k not in ("report","baseline")}),flush=True)

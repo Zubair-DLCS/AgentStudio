@@ -24,9 +24,7 @@ NOTICE=("Post-hoc oracle diagnostic of previously evaluated public DOI positives
         "no probe is genuine discovery. A missed title match is not proof of index absence.")
 
 def registry_record(doi, client, p):
-    r=client.get(BASE+"/works/"+quote(doi,safe="/"))
-    x=read_response(r)["message"]
-    require(doi_value(x.get("DOI"))==doi,"Registry DOI mismatch")
+    x,r,chain=v5.registry_lookup(doi,client)
     titles=x.get("title")
     require(isinstance(titles,list) and titles and isinstance(titles[0],str) and titles[0].strip(),
             "Missing exact title")
@@ -36,7 +34,8 @@ def registry_record(doi, client, p):
     years=x.get("published",{}).get("date-parts",[[]])
     year=years[0][0] if years and years[0] else None
     lo,hi=p["eligibility"]["year_range"]
-    return {"doi":doi,"status":"registered","title":title[:500],"year":year,
+    return {"doi":doi,"status":"alias_resolved" if chain else "registered",
+            "canonical_doi":doi_value(x["DOI"]),"alias_chain":chain,"title":title[:500],"year":year,
             "date_in_range":type(year) is int and lo<=year<=hi,
             "type":x.get("type"),"type_eligible":x.get("type") in p["eligibility"]["eligible_types"],
             "abstract_present":bool(abstract.strip()),
@@ -78,9 +77,11 @@ def audit(review, labels, clients, notify=lambda *_:None):
     for r in sample:
         probes.append(title_probe(r,clients["Crossref"],"Crossref title"))
         if p["domain"]=="computing":probes.append(title_probe(r,clients["DBLP"],"DBLP"))
+    aliases=[r for r in rows if r["status"]=="alias_resolved"]
     block_n=len(p["blocks"])
     counts={"denominator":len(positives),"crossref_registered":len(indexed),
-            "missing_or_unavailable":len(positives)-len(indexed),
+            "alias_resolved":len(aliases),
+            "missing_or_unavailable":len(positives)-len(indexed)-len(aliases),
             "in_year_range":sum(r["date_in_range"] for r in indexed),
             "eligible_type":sum(r["type_eligible"] for r in indexed),
             "abstract_present":sum(r["abstract_present"] for r in indexed),
@@ -91,7 +92,9 @@ def audit(review, labels, clients, notify=lambda *_:None):
     summary={pname:dict(Counter(r["status"] for r in probes if r["provider"]==pname))
              for pname in sorted({r["provider"] for r in probes})}
     return {"review":review,"notice":NOTICE,"counts":counts,"title_probes":summary,
-            "registry_records":rows,"probes":probes,"execution_complete":not any(
+            "registry_records":rows,"probes":probes,
+            "unavailable_records":[r for r in rows if r["status"]=="unavailable"],
+            "alias_records":[{"doi":r["doi"],"canonical_doi":r["canonical_doi"],"alias_chain":r["alias_chain"]} for r in aliases],"execution_complete":not any(
                 r["status"]=="unavailable" for r in rows) and not any(r["status"]=="failed" for r in probes)}
 
 def main():

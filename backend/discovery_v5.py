@@ -8,10 +8,10 @@ from fractions import Fraction
 import json
 from pathlib import Path
 import re
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
-from backend.deep_discovery import read_response, verify
+from backend.deep_discovery import read_response, verify as strict_verify
 from backend.slr import (BASE, VERSION, PacedClient, canonical, doi_value, failure,
                          phrase_in, require, sha, validate_protocol)
 
@@ -20,7 +20,7 @@ DOMAINS = ("computing", "medicine", "environment", "general")
 ROWS, PAGES, VERIFY_LIMIT, GRAPH_SEEDS, GRAPH_EDGES, GRAPH_VERIFY = 50, 3, 60, 3, 25, 20
 EP = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 DBLP = "https://api.dblp.org/v1/search/publ/api"
-ENGINE_VERSION = "5.2"
+ENGINE_VERSION = "5.3"
 REVIEW = re.compile(r"\b(review|survey|meta[- ]analysis|mapping study|bibliometric)\b", re.I)
 NOTICE = ("Candidate discovery, not a completed systematic review. Unverified records, unknown eligibility, "
           "and unavailable metadata remain explicit. No PDF permission or evidence is inferred.")
@@ -158,6 +158,80 @@ def verification_order(ordered, lanes):
     return ids
 
 
+def alias_target(response):
+    """Accept only a registry work endpoint, never a publisher/foreign redirect."""
+    location = response.headers.get("location")
+    target = None
+    if location:
+        u = urlsplit(location)
+        require((not u.scheme and not u.netloc) or
+                (u.scheme == "https" and u.netloc == "api.crossref.org"),
+                "Untrusted registry redirect")
+        require(not u.query and not u.fragment, "Unexpected redirect parameters")
+        match = re.fullmatch(r"/(?:v1/)?works/(.+)", u.path)
+        require(match is not None, "Invalid registry redirect route")
+        target = doi_value(unquote(match.group(1)))
+        require(target is not None, "Invalid redirect DOI")
+    # Some Crossref 301 responses include the prime record in the body.
+    if response.content and len(response.content) <= 8_000_000:
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict) and isinstance(body.get("message"), dict):
+            body_doi = doi_value(body["message"].get("DOI"))
+            if body_doi:
+                require(target is None or target == body_doi, "Conflicting redirect DOI")
+                target = body_doi
+    require(target is not None, "Missing registry alias target")
+    return target
+
+
+def registry_lookup(doi, client):
+    """Return exact response and explicit permanent alias evidence, if any.
+    Requests are rebuilt against the trusted registry, never blindly followed.
+    No change to production PDF, screening or exact-identity gates.
+    """
+    require(doi_value(doi) == doi, "Invalid DOI")
+    current = doi
+    seen = {doi}
+    chain = []
+    for _ in range(4):
+        # Enforce no automatic redirects even when the caller enables them.
+        r = client.get(BASE + "/works/" + quote(current, safe="/"), follow_redirects=False)
+        if r.status_code not in (301, 308):
+            item = read_response(r)["message"]
+            require(doi_value(item.get("DOI")) == current, "Registry DOI mismatch")
+            return item, r, chain
+        target = alias_target(r)
+        require(target not in seen, "Registry alias cycle")
+        require(len(chain) < 3, "Registry alias hop budget exceeded")
+        chain.append({"requested_doi":current,"target_doi":target,
+                      "http_status":r.status_code,"response_sha256":sha(r.content),
+                      "location_sha256":sha(r.headers.get("location",""))})
+        seen.add(target)
+        current = target
+    raise ValueError("Registry alias hop budget exceeded")
+
+
+def verify(doi, protocol, client):
+    result = strict_verify(doi, protocol, client)
+    if result.get("http_status") not in (301, 308) or doi.startswith("10.48550/arxiv."):
+        return result
+    try:
+        item, r, chain = registry_lookup(doi, client)
+        require(chain and doi_value(item.get("DOI")) != doi, "Alias not independently confirmed")
+        titles = item.get("title")
+        require(isinstance(titles,list) and titles and isinstance(titles[0],str)
+                and titles[0].strip(), "Missing canonical title")
+        return {"status":"metadata_alias_review_required",
+                "reason":"registry_alias_requires_identity_review",
+                "alias_resolution":{"canonical_doi":doi_value(item["DOI"]),
+                                    "chain":chain,"canonical_response_sha256":sha(r.content)}}
+    except Exception as exc:
+        return {"status":"metadata_unavailable","alias_attempt":True,**failure(exc)}
+
+
 def references(seed, client):
     r=client.get(BASE+"/works/"+quote(seed,safe="/"))
     m=read_response(r)["message"]
@@ -242,6 +316,8 @@ def discover(plan,clients,notify=lambda *_:None):
             "search_candidate_dois":sorted(pregraph),"initial_verified_attempts":initial_ids,
             "graph_seeds":seeds,"graph_searches":graph,"graph_new_dois":graph_new,
             "records":list(records.values()),"metadata_unavailable":unavailable,
+            "metadata_aliases":[dict(doi=r["doi"],**r["alias_resolution"]) for r in records.values()
+                                if r["status"]=="metadata_alias_review_required"],
             "metadata_failures":[{"doi":r["doi"],"error_type":r.get("error_type"),"http_status":r.get("http_status")}
                                  for r in records.values() if r["status"]=="metadata_unavailable"],
             "execution_complete":all(s["status"]=="completed" for s in searches+graph) and not unavailable,
