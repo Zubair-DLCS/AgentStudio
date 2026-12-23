@@ -55,6 +55,10 @@ def summarize(root, inspect=inspect_pdf, focused=False):
                 extracted = inspect(raw, p)
                 if extracted["pages"] != p["pages"] or extracted["pypdf_version"] != p["pypdf_version"]:
                     raise ValueError("Page hash or extractor version mismatch")
+                for dependency in ("fonttools_version", "python_version"):
+                    if dependency in extracted or dependency in p:
+                        if not p.get(dependency) or extracted.get(dependency) != p[dependency]:
+                            raise ValueError("Extraction environment mismatch: " + dependency)
                 versions.add(p["pypdf_version"])
                 seen_dois[p["doi"]] += 1
                 seen_hashes[p["pdf_sha256"]] += 1

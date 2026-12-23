@@ -13,14 +13,14 @@ from benchmarks.phase4_cross_domain import rank, sha
 # (e.g., generic "security", "internet", "software") are insufficient alone.
 TITLE_QUERIES = {
     "ai": ("machine learning", "deep learning", "neural network"),
-    "cybersecurity": ("intrusion detection", "malware detection", "cybersecurity"),
+    "cybersecurity": ("intrusion detection", "malware detection", "cybersecurity", "phishing", "ransomware", "denial of service"),
     "software_engineering": (
         "software testing", "software defect prediction", "software engineering",
         "software reliability", "software development", "software quality",
         "software maintenance", "source code", "code smells",
     ),
     "medicine": ("randomized controlled trial", "diagnostic accuracy", "clinical outcomes"),
-    "wireless_iot": ("wireless sensor network", "wireless communication", "internet of things"),
+    "wireless_iot": ("wireless sensor network", "wireless communication", "internet of things", "LoRaWAN", "massive MIMO", "wireless channel"),
 }
 PATTERNS = {
     "ai": r"machine learning|deep learning|neural networks?|reinforcement learning",
@@ -77,7 +77,10 @@ def discover_focused(domain, client):
                         seen.add(doi)
                         dois.append(doi)
                         metadata[doi] = item
-                dois.sort(key=lambda doi: rank("focused-v1", domain, doi))
+                # Search rank is only a scheduling signal: exclusions remain logged.
+                dois.sort(key=lambda doi: (
+                    topical_matches((metadata[doi].get("title") or [""])[0]) != [domain],
+                    rank("focused-v1", domain, doi)))
                 sources.append({"params": params, "sha256": sha(response.content), "dois": dois,
                                 "title_match_counts": dict(Counter(
                                     "|".join(topical_matches((metadata[d].get("title") or [""])[0])) or "none" for d in dois))})

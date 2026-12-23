@@ -19,9 +19,15 @@ from benchmarks.phase4_candidates import QUERIES
 from benchmarks.phase4_cross_domain import DOMAINS, MAX_PDF_BYTES, rank, sha
 
 BASE = "https://api.crossref.org"
-PREFIXES = ("10.1371", "10.1186", "10.1007")
+# Additional publishers are eligible only through exact Crossref VoR PDF links.
+PREFIXES = ("10.1371", "10.1186", "10.1007", "10.3390", "10.3389", "10.7717")
+PUBLISHER_HOSTS = {
+    "10.3390": frozenset(("www.mdpi.com", "mdpi.com", "mdpi-res.com")),
+    "10.3389": frozenset(("www.frontiersin.org", "frontiersin.org")),
+    "10.7717": frozenset(("peerj.com", "www.peerj.com")),
+}
 HOSTS = frozenset(("journals.plos.org", "link.springer.com", "rdcu.be", "bmccentral.com",
-                   "static-content.springer-cdn.net", "media.springernature.com", "pmc-oa-opendata.s3.amazonaws.com"))
+                   "static-content.springer-cdn.net", "media.springernature.com", "pmc-oa-opendata.s3.amazonaws.com")) | frozenset().union(*PUBLISHER_HOSTS.values())
 # Only exact permissive version-of-record licenses (no TDM-only or NC licenses).
 LICENSE = re.compile(r"https?://creativecommons\.org/(?:licenses/by/4\.0|publicdomain/zero/1\.0)/?", re.I)
 RETRACTION = re.compile(r"\b(?:retract(?:ed|ion)|withdrawn|expression of concern)\b", re.I)
@@ -40,7 +46,7 @@ def normalized_doi(value):
 
 
 def valid_doi(value):
-    return (isinstance(value, str) and re.fullmatch(r"10\.(?:1371|1186|1007)/[a-z0-9][a-z0-9._/-]{1,180}", value) is not None
+    return (isinstance(value, str) and re.fullmatch(r"10\.(?:1371|1186|1007|3390|3389|7717)/[a-z0-9][a-z0-9._/-]{1,180}", value) is not None
             and ".." not in value and "//" not in value)
 
 
@@ -85,6 +91,8 @@ def screen(item, doi, as_of):
 
 
 def safe_url(url):
+    if not isinstance(url, str):
+        return False
     try:
         p = urlsplit(url)
         return (p.scheme == "https" and p.hostname in HOSTS and p.port in (None, 443)
@@ -107,6 +115,20 @@ def pdf_url(item, doi):
         if any(x.get("content-type") == "application/pdf" and x.get("content-version") == "vor"
                and x.get("URL", "").replace("http://", "https://") == canonical for x in item.get("link", [])):
             return canonical
+    hosts = PUBLISHER_HOSTS.get(doi.split("/", 1)[0], ())
+    if hosts:
+        # A registry link must explicitly claim both PDF format and version of
+        # record; host and transport restrictions remain independent of metadata.
+        urls = set()
+        for link in item.get("link", []):
+            candidate = link.get("URL")
+            if (isinstance(candidate, str) and safe_url(candidate)
+                    and urlsplit(candidate).hostname in hosts
+                    and link.get("content-type") == "application/pdf"
+                    and link.get("content-version") == "vor"):
+                urls.add(candidate)
+        if len(urls) == 1:
+            return urls.pop()
     return None
 
 
@@ -245,6 +267,7 @@ def license_evidence(text, expected):
 
 def inspect_pdf(data, paper):
     import pypdf
+    import fontTools
     from io import BytesIO
     reader = pypdf.PdfReader(BytesIO(data))
     if reader.is_encrypted or not 1 <= len(reader.pages) <= 200:
@@ -279,7 +302,8 @@ def inspect_pdf(data, paper):
     text_pages = [{"page": i, "characters": len(text), "sha256": sha(text)} for i, text in enumerate(texts, 1)]
     if sum(p["characters"] for p in text_pages) < 1000:
         raise ValueError("Insufficient extractable text")
-    return {"pypdf_version": pypdf.__version__, "pages": text_pages}
+    return {"pypdf_version": pypdf.__version__, "fonttools_version": fontTools.__version__,
+            "python_version": platform.python_version(), "pages": text_pages}
 
 
 def discover_pool(domain, client):
@@ -296,11 +320,14 @@ def discover_pool(domain, client):
             dois = []
             for item in rows:
                 doi = normalized_doi(item.get("DOI"))
-                if valid_doi(doi) and doi not in seen:
+                if valid_doi(doi) and doi.startswith(prefix + "/") and doi not in seen:
                     seen.add(doi)
                     dois.append(doi)
                     metadata[doi] = item
-            dois.sort(key=lambda doi: rank("acquisition-v1", domain, doi))
+            from benchmarks.phase4_focus import topical_matches
+            dois.sort(key=lambda doi: (
+                domain not in topical_matches((metadata[doi].get("title") or [""])[0]),
+                rank("acquisition-v1", domain, doi)))
             sources.append({"params": params, "sha256": sha(response.content), "dois": dois})
             pools.append(dois)
         except Exception as exc:
@@ -357,7 +384,8 @@ def acquire(domain, out, client, fetch=fetch_pdf, inspect=inspect_pdf, as_of=Non
                 # Do not evade paywalls or bypass publisher controls: retry only
                 # the independently licensed official PMC archive for this DOI.
                 attempt["publisher_failure"] = {"type": type(exc).__name__,
-                                                "reason": str(exc)[:180] if isinstance(exc, ValueError) else None}
+                                                "reason": str(exc)[:180] if isinstance(exc, ValueError) else None,
+                                                "http_status": getattr(getattr(exc, "response", None), "status_code", None)}
                 data, actual_url, archive = pmc_fetch(client, paper, fetch)
                 attempt["archive_route"] = archive
             if not safe_url(actual_url):

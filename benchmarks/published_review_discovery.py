@@ -40,9 +40,10 @@ NOTICE = ("Public SYNERGY final-inclusion labels at a fixed upstream commit; DOI
           "No threshold or research-readiness claim; low measured recovery is a scientific finding.")
 
 
-def protocol(review):
+def protocol(review, strategy="baseline"):
+    require(strategy in ("baseline", "expanded"), "Unknown discovery strategy")
     return {"protocol":VERSION,"research_question":review["question"],
-            "queries":[{"query":q,"rows":25} for q in review["queries"]],"seed_dois":[],
+            "queries":[{"query":q,"rows":25 if strategy == "baseline" else 50} for q in review["queries"]],"seed_dois":[],
             "year_range":review["years"],"eligible_types":["journal-article","proceedings-article","book-chapter"],
             "include_title_any":review["include"],"exclude_title_any":["systematic review","literature review","mapping study","scoping review"],
             "max_retrieval":1,"max_passages_per_paper":1,"max_evidence_passages":1}
@@ -104,15 +105,18 @@ def evaluate(report, mapping):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--review",choices=REVIEWS,required=True);p.add_argument("--labels",type=Path,required=True)
-    p.add_argument("--output",type=Path,required=True);a=p.parse_args()
+    p.add_argument("--output",type=Path,required=True);p.add_argument("--strategy",choices=["baseline","expanded"],default="baseline");a=p.parse_args()
     require(not a.output.exists(),"Do not overwrite results")
-    spec=REVIEWS[a.review];data=a.labels.read_bytes()
+    spec=REVIEWS[a.review];plan=protocol(spec,a.strategy)
+    with httpx.Client(timeout=30,follow_redirects=False,headers={"User-Agent":"AgentStudioResearch/0.3"}) as c:
+        report=run(plan,PacedClient(c),metadata_only=True,
+                   notify=lambda stage,msg:print(json.dumps({"stage":stage,"message":msg}),flush=True))
+    # Independent labels are read only after executing the frozen search.
+    data=a.labels.read_bytes()
     counts,mapping,conflicts=labels_from_csv(data,spec["blob"])
     require(counts["distinct_doi_included"]>0 and counts["distinct_doi_excluded"]>0,"No scoreable external labels")
-    with httpx.Client(timeout=30,follow_redirects=False,headers={"User-Agent":"AgentStudioResearch/0.3"}) as c:
-        report=run(protocol(spec),PacedClient(c),metadata_only=True,
-                   notify=lambda stage,msg:print(json.dumps({"stage":stage,"message":msg}),flush=True))
-    result={"notice":NOTICE,"review":a.review,"review_doi":spec["review_doi"],
+    result={"strategy":a.strategy,"nominal_row_budget":sum(q["rows"] for q in plan["queries"]),
+            "actual_database_rows":sum(q["returned"] for q in report["searches"]), "notice":NOTICE,"review":a.review,"review_doi":spec["review_doi"],
             "dataset_commit":DATASET_COMMIT,"label_blob":spec["blob"],"label_sha256":sha(data),
             "label_counts":counts,"conflicting_dois":conflicts,
             "review_report":report,"comparison":evaluate(report,mapping)}

@@ -2,7 +2,7 @@ name: Published review discovery evaluation
 on:
   workflow_dispatch:
   push:
-    branches: ['feature/systematic-review-workspace']
+    branches: ['feature/systematic-review-workspace', 'repair/phase4b-retrieval']
     paths:
       - 'benchmarks/published_review_discovery.py'
       - 'tests/test_published_review_discovery.py'
@@ -17,6 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         review: [Abgaz_2023, Lewowski_2021, Brons_2024]
+        strategy: [baseline, expanded]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,13 +33,14 @@ jobs:
       - name: Run bounded live discovery; compare after execution
         env:
           REVIEW: ${{ matrix.review }}
+          STRATEGY: ${{ matrix.strategy }}
         run: |
           set -o pipefail
-          python -u -m benchmarks.published_review_discovery --review "$REVIEW" --labels external-labels.csv --output discovery-results.json | tee discovery.log
+          python -u -m benchmarks.published_review_discovery --review "$REVIEW" --strategy "$STRATEGY" --labels external-labels.csv --output discovery-results.json | tee discovery.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: published-review-${{ matrix.review }}
+          name: published-review-${{ matrix.review }}-${{ matrix.strategy }}
           path: |
             discovery-results.json
             discovery.log
