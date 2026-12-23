@@ -48,8 +48,8 @@ class FocusTests(unittest.TestCase):
                 return Response({"message": {"items": [item(prefix + "/fixture-123"),
                                   item(prefix + "/fixture-123"), item("10.1371/other-123")]}})
         sources, ordered, metadata = discover_focused("ai", Client())
-        self.assertEqual(len(sources), 9)
-        self.assertEqual(len(ordered), 4)
+        self.assertEqual(len(sources), 18)
+        self.assertEqual(len(ordered), 7)
         self.assertEqual(set(ordered), set(metadata))
         self.assertTrue(all("sha256" in s for s in sources))
 
@@ -61,8 +61,8 @@ class FocusTests(unittest.TestCase):
                 prefix = params["filter"].split(",")[0].split(":")[1]
                 return Response({"message": {"items": [item(prefix + "/fixture-123")]}})
         sources, ordered, metadata = discover_focused("software_engineering", Client())
-        self.assertEqual(len(sources), 27)
-        self.assertEqual(len(ordered), 3)
+        self.assertEqual(len(sources), 54)
+        self.assertEqual(len(ordered), 6)
         self.assertEqual({q["query.title"] for q in called},
                          {"software testing", "software defect prediction", "software engineering",
                           "software reliability", "software development", "software quality",

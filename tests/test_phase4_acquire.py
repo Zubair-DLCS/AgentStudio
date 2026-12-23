@@ -42,6 +42,8 @@ class Client:
     def get(self, url, params=None):
         if params:
             prefix = params["filter"].split(",")[0].split(":")[1]
+            if prefix not in ("10.1371", "10.1186", "10.1007"):
+                return Response({"message": {"items": []}})
             doi = prefix + ("/journal.pone.0000001" if prefix == "10.1371" else "/fixture-123")
             return Response({"message": {"items": [item(doi)]}})
         return Response({"message": item(url.split("/works/", 1)[1])})
@@ -113,6 +115,27 @@ class AcquisitionTests(unittest.TestCase):
         self.assertFalse(safe_url("http://link.springer.com/path"))
         self.assertFalse(valid_doi("10.1186/foo/../bar"))
 
+    def test_additional_publishers_require_exact_registry_vor_link(self):
+        for doi, url in [
+            ("10.3390/sensors2412345", "https://www.mdpi.com/1424-8220/24/12/345/pdf"),
+            ("10.3389/fcomp.2024.12345", "https://www.frontiersin.org/articles/10.3389/fcomp.2024.12345/pdf"),
+            ("10.7717/peerj-cs.1234", "https://peerj.com/articles/cs-1234.pdf"),
+        ]:
+            x = item(doi)
+            link = {"URL": url, "content-type": "application/pdf", "content-version": "vor"}
+            x["link"] = [link]
+            self.assertTrue(valid_doi(doi))
+            self.assertEqual(pdf_url(x, doi), url)
+            self.assertIsNotNone(screen(x, doi, TODAY)[0])
+            for invalid in [dict(link, URL="https://evil.example/file.pdf"),
+                            dict(link, URL="https://user@peerj.com/file.pdf"),
+                            dict(link, **{"content-version": "am"}),
+                            dict(link, **{"content-type": "text/html"})]:
+                self.assertIsNone(pdf_url(dict(x, link=[invalid]), doi))
+            self.assertIsNone(pdf_url(dict(x, link=[link, dict(link, URL=url+"?other=1")]), doi))
+            x["license"][0]["content-version"] = "am"
+            self.assertIsNone(screen(x, doi, TODAY)[0])
+
     def test_partial_acquisition_and_intake_are_honest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -141,6 +164,9 @@ class AcquisitionTests(unittest.TestCase):
         raw = simple_pdf(lines)
         result = inspect_pdf(raw, p)
         self.assertEqual(len(result["pages"]), 1)
+        self.assertTrue(result["fonttools_version"])
+        self.assertTrue(result["python_version"])
+        self.assertEqual(result, inspect_pdf(raw, p))
         self.assertGreaterEqual(result["pages"][0]["characters"], 1000)
         with self.assertRaisesRegex(ValueError, "DOI"):
             inspect_pdf(raw, dict(p, doi="10.1371/journal.pone.000000"))
@@ -148,6 +174,26 @@ class AcquisitionTests(unittest.TestCase):
             inspect_pdf(simple_pdf([lines[0], lines[1]] + lines[3:]), p)
         with self.assertRaisesRegex(ValueError, "conflicting license"):
             inspect_pdf(simple_pdf([lines[0], lines[1], "Creative Commons Attribution NonCommercial License"] + lines[3:]), p)
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "pypdf unavailable")
+    def test_page_hashes_reproduce_across_processes(self):
+        import os
+        import subprocess
+        import sys
+        doi = "10.1371/journal.pone.0000001"
+        paper = {"title": "New fixture results", "doi": doi,
+                 "license": "https://creativecommons.org/licenses/by/4.0/"}
+        raw = simple_pdf(["New fixture results", doi, "Creative Commons Attribution License"]
+                         + ["Fixture text for repeatable evidence." * 2] * 20)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.pdf"
+            path.write_bytes(raw)
+            script = ("import json,sys; from pathlib import Path; "
+                      "from benchmarks.phase4_acquire import inspect_pdf; "
+                      "print(json.dumps(inspect_pdf(Path(sys.argv[1]).read_bytes(), json.loads(sys.argv[2])),sort_keys=True))")
+            results = [subprocess.check_output([sys.executable, "-c", script, str(path), json.dumps(paper)],
+                        env=dict(os.environ, PYTHONHASHSEED=seed)) for seed in ("0", "41")]
+            self.assertEqual(results[0], results[1])
 
 
 class AcquisitionV2Tests(unittest.TestCase):

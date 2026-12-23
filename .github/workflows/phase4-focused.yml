@@ -2,13 +2,20 @@ name: Phase 4B focused candidate screening
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, repair/phase4b-retrieval]
     paths:
+      - 'requirements.txt'
       - '.github/workflows/phase4-focused.yml'
       - 'benchmarks/phase4_focus.py'
+      - 'benchmarks/phase4_acquire.py'
+      - 'benchmarks/phase4_acquisition_summary.py'
       - 'benchmarks/phase4_review_intake.py'
 permissions:
   contents: read
+env:
+  PYTHONHASHSEED: "0"
+  LC_ALL: C.UTF-8
+  TZ: UTC
 jobs:
   acquire:
     runs-on: ubuntu-latest
@@ -22,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.12.16'
       - run: pip install -r requirements.txt 'pypdf==6.21.4'
       - name: Acquire title-filtered candidate PDFs
         run: |
@@ -44,7 +51,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.12.16'
       - run: pip install -r requirements.txt 'pypdf==6.21.4'
       - uses: actions/download-artifact@v4
         with:

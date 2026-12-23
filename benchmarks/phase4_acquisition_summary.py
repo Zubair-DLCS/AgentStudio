@@ -6,10 +6,12 @@ import hashlib
 from pathlib import Path
 
 from benchmarks.phase4_cross_domain import DOMAINS, sha
-from benchmarks.phase4_acquire import inspect_pdf, safe_url
+from benchmarks.phase4_acquire import inspect_pdf, safe_url, TARGET, MAX_RESERVE
 
 
-def summarize(root, inspect=inspect_pdf, focused=False):
+def summarize(root, inspect=inspect_pdf, focused=False, reserve_pool=False):
+    if focused and reserve_pool:
+        raise ValueError("Reserve reconciliation is only for broad acquisition")
     root = Path(root)
     report = {"protocol": "agentstudio-phase4b-acquisition-summary-v1",
               "domains": {}, "errors": [], "duplicate_dois": [], "duplicate_pdf_hashes": [],
@@ -29,8 +31,12 @@ def summarize(root, inspect=inspect_pdf, focused=False):
         summary = {"count": len(rows), "attempt_statuses": dict(counts), "verified_pdfs": 0,
                    "manifest_sha256": sha(path.read_bytes())}
         report["domains"][domain] = summary
-        if data.get("domain") != domain or counts["acquired"] != len(rows) or not data.get("complete") or len(rows) != 20:
+        allowed = (TARGET <= len(rows) <= TARGET + MAX_RESERVE if reserve_pool else len(rows) == TARGET)
+        if data.get("domain") != domain or counts["acquired"] != len(rows) or not data.get("complete") or not allowed:
             report["errors"].append({"domain": domain, "error": "Domain target or attempt manifest mismatch"})
+        if reserve_pool and (len({p["doi"] for p in rows}) != len(rows)
+                             or len({p["pdf_sha256"] for p in rows}) != len(rows)):
+            report["errors"].append({"domain": domain, "error": "Duplicate within candidate domain"})
         for p in rows:
             try:
                 pid = p["paper_id"]
@@ -55,6 +61,10 @@ def summarize(root, inspect=inspect_pdf, focused=False):
                 extracted = inspect(raw, p)
                 if extracted["pages"] != p["pages"] or extracted["pypdf_version"] != p["pypdf_version"]:
                     raise ValueError("Page hash or extractor version mismatch")
+                for dependency in ("fonttools_version", "python_version"):
+                    if dependency in extracted or dependency in p:
+                        if not p.get(dependency) or extracted.get(dependency) != p[dependency]:
+                            raise ValueError("Extraction environment mismatch: " + dependency)
                 versions.add(p["pypdf_version"])
                 seen_dois[p["doi"]] += 1
                 seen_hashes[p["pdf_sha256"]] += 1

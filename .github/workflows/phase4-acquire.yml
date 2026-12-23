@@ -2,13 +2,20 @@ name: Phase 4B licensed PDF acquisition
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, repair/phase4b-retrieval]
     paths:
+      - 'requirements.txt'
       - '.github/workflows/phase4-acquire.yml'
       - 'benchmarks/phase4_acquire.py'
       - 'benchmarks/phase4_acquisition_summary.py'
+      - 'benchmarks/phase4_reconcile.py'
+      - 'tests/test_phase4_reconcile.py'
 permissions:
   contents: read
+env:
+  PYTHONHASHSEED: "0"
+  LC_ALL: C.UTF-8
+  TZ: UTC
 jobs:
   acquire:
     runs-on: ubuntu-latest
@@ -22,13 +29,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.12.16'
       - run: pip install -r requirements.txt 'pypdf==6.21.4'
       - name: Retrieve and verify licensed PDF candidates
         run: |
           set -o pipefail
           mkdir -p acquisition
-          python -u -m benchmarks.phase4_acquire --domain "${{ matrix.domain }}" --output acquisition | tee acquisition/acquisition-log.jsonl
+          python -u -m benchmarks.phase4_acquire --domain "${{ matrix.domain }}" --reserve 5 --output acquisition | tee acquisition/acquisition-log.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -44,15 +51,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.12.16'
       - run: pip install -r requirements.txt 'pypdf==6.21.4'
       - uses: actions/download-artifact@v4
         with:
           pattern: phase4-acquire-*
           path: acquired
-      - run: python -u -m benchmarks.phase4_acquisition_summary --root acquired --output acquisition-summary.json
+      - run: python -u -m benchmarks.phase4_reconcile --root acquired --output selected --summary acquisition-summary.json --audit reserve-pool-audit.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase4-acquisition-summary
-          path: acquisition-summary.json
+          path: |
+            acquisition-summary.json
+            reserve-pool-audit.json
+            selected/selection.json
+            selected/phase4-acquire-*/acquisition.json
