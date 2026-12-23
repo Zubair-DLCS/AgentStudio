@@ -1,0 +1,80 @@
+# Discovery v5 — prospective redesign (experimental, not release-ready)
+
+## Rationale
+The previous fixed 150-row metadata searches have repeatedly missed most
+published-review included studies. Provider rate limits also made federation
+incomplete. Search execution success was not evidence of high recall.
+This new path removes the tight coupling between search rows and exact
+registry calls; it is deliberately opt-in, not a silent change to v1–v4.
+
+## Workflow
+1. Researcher provides two or three topic concept blocks (one to four synonyms
+   per block), a domain, and the existing eligibility criteria. The plan is
+   validated and hashed before retrieval. No model interprets external text.
+2. Compile deterministic title/bibliographic variants for Crossref, native
+   DBLP queries for computing, and AND/OR title/abstract queries for Europe PMC
+   in medicine, environment and general domains. Europe PMC is not a complete
+   environmental index; coverage limitations are reported. No API keys are
+   assumed. Semantic Scholar is not required in this separate strategy.
+3. Interleave up to eight lanes and three 50-row pages (at most 1,200 nominal
+   search rows), stop on actual exhaustion or error, and retain provider,
+   search parameters, rank, response hash, and duplicate provenance. Crossref
+   offsets and DBLP offsets are bounded; Europe PMC uses its returned cursor.
+   A repeated page or missing required cursor is a failure.
+4. Deduplicate by normalized DOI and prioritize by concept coverage and
+   reciprocal-rank fusion, one best rank per registry. Raw candidates are
+   never marked eligible by ranking. Verify up to 60 unique DOIs independently
+   using the existing exact metadata, identity, retraction, and title gates.
+5. From up to three verified topical primary papers (not review-like titles,
+   nor explicitly blocked graph DOIs), collect up to 25 DOI-bearing backward
+   references per seed from exact Crossref metadata. Check source identity;
+   add provenance and verify up to 20 new candidates. Unverified records and
+   missing metadata stay in the ledger. Forward traversal and non-DOI title
+   matching are not implemented in this version.
+6. Return the candidate ledger even on partial failures. A verified candidate
+   may be selected for a normal, seed-only v1 follow-up protocol (max 20);
+   that pipeline independently rechecks exact metadata, PDF licensing,
+   evidence, and provenance. No candidate is automatically a human-included
+   study. No PDF or model call occurs in v5 discovery.
+
+Use `python -m backend.discovery_v5 --plan plan.json --output result.json`
+or the metadata-only streaming API `POST /research/protocol/discovery-v5`
+with `{"plan": plan, "allow_external": true}`. The plan schema is defined
+in `backend/discovery_v5.py`; the frozen benchmark plans are examples.
+`POST /research/protocol/discovery-v5/followup` accepts a returned report
+and explicit list of selected DOIs and returns the existing seed protocol.
+The discovery endpoint shares the workspace run lock, streams the ledger,
+and does not yet have a dedicated browser interface or durable v5 session
+storage. Existing review sessions and their database remain unchanged.
+
+Registry documentation: [Crossref REST API query and pagination](https://community.crossref.org/t/ticket-of-the-month-march-2022-getting-started-with-rest-api-queries/2587),
+[Europe PMC REST](https://europepmc.org/RestfulWebService),
+[DBLP search API](https://dblp.org/faq/How+to+use+the+dblp+search+API.html).
+
+## Scientific protocol (frozen before new live runs)
+Public SYNERGY annotations from the pinned upstream commit are checked against
+both Git blob and SHA-256 and their preflight DOI counts:
+
+| Cohort | Domain | Unambiguous included DOI | Excluded DOI |
+|---|---|---:|---:|
+| Sanchez-Acedo 2023 | Computing / immersive journalism | 41 | 353 |
+| Wolters 2018 | Medicine | 14 | 3367 |
+| Low 2023 | Agriculture / environment | 80 | 1112 |
+
+Other screened cohorts were unscoreable: no unambiguous positive DOI labels
+for Chakraborty, Clarinval, Zakeri-Nasrabadi 2023a, or Verdugo-Castro; Alunno
+had only 4 included DOIs and was not selected. Cohort choice was based on
+domain and scoreability, not live search results. Public review topics,
+not gold DOI identities/titles, define query plans. The target source
+review DOI is explicitly blocked from graph expansion to prevent using
+its own bibliography. Public annotations are not secret and may be incomplete.
+
+Report baseline three 50-row bibliographic queries, v5 first three
+50-row lanes (same nominal budget; actual rows reported), all v5 search
+pages, graph-augmented pool, verified and retained recall separately.
+Do not attribute larger-budget improvement solely to algorithm quality.
+Unknown labels are not exclusions; non-DOI and conflicting labels remain
+outside the denominator. Re-run reproducibility means identical frozen
+protocol and source hashes, not identical changing live-provider rankings.
+No previous acceptance gate is replaced. The 500 independent human
+full-text evidence labels remain outstanding.
