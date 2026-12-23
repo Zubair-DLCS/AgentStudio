@@ -30,12 +30,14 @@ def filled(t, rid, label):
 class Phase5Tests(unittest.TestCase):
     def test_plans_equal_budget_and_no_seeds(self):
         for r in ("Abgaz_2023","Lewowski_2021","Brons_2024"):
-            for s in ("crossref","fusion"):
+            for s in ("crossref","fusion","domain_fusion"):
                 p = validate_protocol(plan(r,s))
                 self.assertEqual(sum(q["rows"] for q in p["queries"]),150)
                 self.assertEqual(p["seed_dois"],[])
         self.assertEqual(sum(q["rows"] for q in plan("Brons_2024","fusion")["queries"]
                              if q["database"]=="Europe PMC"),75)
+        self.assertTrue(all("TITLE_ABS:" in q["query"] for q in
+                            plan("Brons_2024","domain_fusion")["queries"] if q["database"]=="Europe PMC"))
 
     def test_fusion_dedup_and_per_registry_contribution(self):
         p = copy.deepcopy(P)

@@ -12,9 +12,28 @@ from benchmarks.published_review_discovery import (
     DATASET_COMMIT, REVIEWS, evaluate, labels_from_csv, protocol,
 )
 
-STRATEGIES = ("crossref", "fusion")
+STRATEGIES = ("crossref", "fusion", "domain_fusion")
 # Allocate more biomedical search budget to the biomedical registry.
 EUROPE_ROWS = {"Abgaz_2023": 10, "Lewowski_2021": 10, "Brons_2024": 25}
+# Exploratory second iteration: database-native fielded queries derived from
+# the review topic, not from matched/missed DOI labels.
+EUROPE_QUERIES = {
+    "Abgaz_2023": [
+        'TITLE_ABS:(microservice OR microservices) AND TITLE_ABS:(monolith OR monolithic)',
+        'TITLE_ABS:("software architecture" AND "service decomposition")',
+        'TITLE_ABS:("microservice extraction" OR "microservice migration")',
+    ],
+    "Lewowski_2021": [
+        'TITLE_ABS:("code smell" OR "code smells") AND TITLE_ABS:("machine learning" OR prediction)',
+        'TITLE_ABS:("software antipattern" OR "anti-pattern detection")',
+        'TITLE_ABS:("code smell detection" OR "code smell classification")',
+    ],
+    "Brons_2024": [
+        'TITLE_ABS:("physical activity" OR exercise) AND TITLE_ABS:("machine learning" OR "reinforcement learning")',
+        'TITLE_ABS:("physical activity" OR walking) AND TITLE_ABS:(personalized OR adaptive) AND TITLE_ABS:(mhealth OR mobile)',
+        'TITLE_ABS:("physical activity" OR exercise) AND TITLE_ABS:("just-in-time" OR "digital intervention")',
+    ],
+}
 
 
 def plan(review_id, strategy):
@@ -29,6 +48,15 @@ def plan(review_id, strategy):
             for q in spec["queries"]
             for db, rows in (("Crossref", 50-n), ("Europe PMC", n))
         ]
+    elif strategy == "domain_fusion":
+        p["protocol"] = FUSION_VERSION
+        n = EUROPE_ROWS[review_id]
+        # Six diverse Crossref lanes for software engineering; three larger
+        # lanes for the biomedical review. All strategies retain the 150 cap.
+        cross = spec["queries"] + (spec["additional_queries"] if review_id != "Brons_2024" else [])
+        rows = (150-3*n)//len(cross)
+        p["queries"] = ([{"database":"Crossref", "query":q, "rows":rows} for q in cross]
+                        + [{"database":"Europe PMC", "query":q, "rows":n} for q in EUROPE_QUERIES[review_id]])
     return p
 
 

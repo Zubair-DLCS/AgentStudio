@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         review: [Abgaz_2023, Lewowski_2021, Brons_2024]
-        strategy: [crossref, fusion]
+        strategy: [crossref, fusion, domain_fusion]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

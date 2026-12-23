@@ -16,7 +16,9 @@ retained known-inclusion recall, matched-label precision, exclusive database
 contributions, and retained recall at 20. This is a previously evaluated
 development set, not a new holdout. Label files are pinned and read only after
 retrieval; unknown DOIs are not treated as negatives. Completion is not proof
-of recovery improvement. No new cutoff substitutes for existing scientific gates.
+of recovery improvement. The domain_fusion follow-up uses topic-derived, fielded
+Europe PMC queries and diversified Crossref queries, after the initial negative
+comparison. It is exploratory, not an independent holdout. No new cutoff substitutes for existing scientific gates.
 
 ## Independent screening and evidence judgments
 From a saved SLR execution report, generate two blank local packets:
