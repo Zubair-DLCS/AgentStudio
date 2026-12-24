@@ -18,7 +18,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from backend.autonomous import retrieve, balanced_evidence
+from backend.autonomous import retrieve, balanced_evidence, permissive_license, publisher_access, publisher_pdf_url
 from backend.research import BASE, normalize_doi, record
 from backend.synthesis import synthesize, quarantine_passage
 
@@ -142,6 +142,9 @@ class PacedClient:
             self.next_request = self.clock() + self.min_interval
             if response.status_code not in (408,429,500,502,503,504):
                 return response
+            if response.status_code==429 and response.headers.get("X-RateLimit-Credits-Remaining")=="0":
+                # Documented exhausted daily quota: retries cannot restore it.
+                return response
             value = response.headers.get("Retry-After", "")
             try:
                 wait = int(value) if value.isascii() and value.isdecimal() and len(value) < 12 else (
@@ -172,6 +175,9 @@ def exact_metadata(doi, client):
                  "authors": [a.get("name", "") for a in item.get("creators", [])],
                  "year": item.get("publicationYear"), "source": "DataCite",
                  "publication_type": "preprint", "registry_update": False}
+        licenses={permissive_license(x.get("rightsUri")) for x in item.get("rightsList",[]) if isinstance(x,dict)}
+        licenses.discard(None)
+        if len(licenses)==1:paper["license_url"]=licenses.pop()
     else:
         response = client.get(BASE + "/works/" + quote(doi, safe="/"))
         response.raise_for_status()
@@ -179,6 +185,7 @@ def exact_metadata(doi, client):
         paper = record(item)
         paper.update(publication_type=item.get("type"),
                      registry_update=bool(item.get("update-to") or item.get("updated-by")))
+        paper.update(publisher_access(item))
     require(paper["doi"] == doi and isinstance(paper["title"], str) and paper["title"].strip(), "Registry identity mismatch")
     paper["metadata_response_sha256"] = sha(response.content)
     return paper
@@ -211,10 +218,36 @@ def collected_evidence(doc, paper, limit):
             and isinstance(doc["sha256"], str) and HASH.fullmatch(doc["sha256"]), "Retrieved source identity/hash invalid")
     u = urlsplit(doc["source_url"])
     require(u.scheme == "https" and not u.username and not u.password and not u.fragment
-            and u.port in (None, 443) and u.hostname in ("arxiv.org", "www.ebi.ac.uk"), "Unsupported source URL")
+            and u.port in (None, 443), "Unsupported source URL")
     if paper["doi"].startswith("10.48550/arxiv."):
         require(doc["source_url"] == "https://arxiv.org/pdf/" + paper["doi"].split("arxiv.",1)[1],
                 "arXiv source route mismatch")
+    elif doc.get("format")=="Licensed repository PDF":
+        from backend.licensed_locations import safe_location,CC_BY,CC0
+        proof=doc.get("location_proof",{})
+        require(safe_location(doc["source_url"]) and proof.get("provider")=="OpenAlex"
+                and proof.get("doi")==paper["doi"] and proof.get("url")==doc["source_url"]
+                and proof.get("version") in ("publishedVersion","acceptedVersion","submittedVersion")
+                and {"cc-by":CC_BY,"cc0":CC0}.get(proof.get("license"))==doc.get("license_url")
+                and isinstance(proof.get("metadata_response_sha256"),str)
+                and HASH.fullmatch(proof["metadata_response_sha256"]), "Repository provenance mismatch")
+    elif doc.get("format")=="National library VOR PDF":
+        from backend.national_library_access import archive_url,LICENSE
+        proof=doc.get("location_proof",{})
+        require(archive_url(doc["source_url"]) and proof.get("provider")=="German National Library"
+                and proof.get("doi")==paper["doi"] and proof.get("url")==doc["source_url"]
+                and proof.get("version")=="publishedVersion" and proof.get("license")=="cc-by"
+                and doc.get("license_url")==LICENSE==permissive_license(paper.get("publisher_vor_license"))
+                and isinstance(proof.get("metadata_response_sha256"),str)
+                and HASH.fullmatch(proof["metadata_response_sha256"]), "National library provenance mismatch")
+    elif doc.get("format")=="NCBI BioC XML":
+        require(u.hostname=="www.ncbi.nlm.nih.gov" and not u.query and
+                re.fullmatch(r"/research/bionlp/RESTful/pmcoa.cgi/BioC_xml/PMC[0-9]+/unicode",u.path)
+                and permissive_license(doc.get("license_url")), "BioC source rights or provenance mismatch")
+    elif doc.get("format")=="Publisher VOR PDF":
+        require(publisher_pdf_url(doc["source_url"]) and doc["source_url"] in paper.get("publisher_pdf_links",[])
+                and permissive_license(doc.get("license_url"))==permissive_license(paper.get("publisher_vor_license"))
+                and permissive_license(doc.get("license_url")), "Publisher source rights or provenance mismatch")
     else:
         require(u.hostname == "www.ebi.ac.uk" and not u.query and
                 re.fullmatch(r"/europepmc/webservices/rest/PMC[0-9]+/fullTextXML", u.path),
@@ -282,7 +315,7 @@ def search_rows(database, response):
     return body["results"],body["meta"]["count"],"doi"
 
 
-def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_only=False, notify=None):
+def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_only=False, notify=None, evidence_only=False, strict_license=False):
     validate_protocol(protocol)
     notify = notify or (lambda *_: None)
     notify("protocol", "Protocol validated; beginning bounded discovery")
@@ -373,13 +406,17 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
         notify("retrieval", f"Retrieving eligible metadata candidate {attempts} of at most {protocol['max_retrieval']}")
         try:
             doc = retrieval(paper, protocol["research_question"], client,
-                            max_passages=protocol["max_passages_per_paper"])
+                            max_passages=protocol["max_passages_per_paper"],
+                            **({"require_license":True} if evidence_only or strict_license else {}))
             if not doc:
                 row.update(status="not_retrieved", reason="no_supported_open_access_route")
                 continue
+            if evidence_only or strict_license:require(permissive_license(doc.get("license_url")), "Explicit permissive source license required")
             evidence = collected_evidence(doc, paper, protocol["max_passages_per_paper"])
             row["retrieval"] = {"source_url": doc["source_url"], "source_sha256": doc["sha256"],
-                                "format": doc.get("format"), "candidate_passages": len(evidence)}
+                                "format": doc.get("format"), "candidate_passages": len(evidence),
+                                **({"license_url":doc["license_url"]} if evidence_only or strict_license else {}),
+                                **({"location_proof":doc["location_proof"]} if "location_proof" in doc else {})}
             row.update(status="fulltext_review_required" if evidence else "retrieved_without_passages",
                        reason="independent_eligibility_and_quality_pending" if evidence else "no_relevant_extractable_passages")
             report["evidence"].extend(evidence)
@@ -389,8 +426,8 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
     report["search_complete"] = all(q["status"] == "completed" for q in report["searches"])
     selected = balanced_evidence(report["evidence"], protocol["max_evidence_passages"])
     report["draft_evidence"] = selected
-    report["draft_status"] = "not_requested" if metadata_only else "abstained_no_evidence"
-    if not metadata_only and selected:
+    report["draft_status"] = "not_requested" if metadata_only else "not_requested_evidence_only" if evidence_only else "abstained_no_evidence"
+    if not metadata_only and not evidence_only and selected:
         notify("synthesis", f"Writing and auditing claims against {len(selected)} selected passages")
         try:
             draft = writer(protocol["research_question"], selected, revise=True)

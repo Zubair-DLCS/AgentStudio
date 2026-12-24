@@ -1,0 +1,39 @@
+name: Discovery source-method aligned development comparison
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'backend/discovery_v5.py'
+      - 'benchmarks/discovery_source_aligned.py'
+      - 'tests/test_discovery_source_aligned.py'
+      - '.github/workflows/discovery-source-aligned.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        review: [Sanchez-Acedo_2023, Low_2023]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Download pinned annotations
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: curl -fLsS --retry 2 "https://raw.githubusercontent.com/asreview/synergy-dataset/7efde4a37bed9e8d71f19421b90eae3485184c4d/datasets/$REVIEW/${REVIEW}_ids.csv" -o labels.csv
+      - name: Execute source-method aligned comparison
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: python -u -m benchmarks.discovery_source_aligned --review "$REVIEW" --labels labels.csv --output source-aligned.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-aligned-${{ matrix.review }}
+          path: source-aligned.json

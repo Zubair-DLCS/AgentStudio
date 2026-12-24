@@ -1,0 +1,39 @@
+name: Discovery v5 prospective retrieval redesign
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'backend/discovery_v5.py'
+      - 'benchmarks/discovery_v5.py'
+      - 'tests/test_discovery_v5.py'
+      - '.github/workflows/discovery-v5.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        review: [Sanchez-Acedo_2023, Wolters_2018, Low_2023]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Download pinned published-review labels
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: curl -fLsS --retry 2 "https://raw.githubusercontent.com/asreview/synergy-dataset/7efde4a37bed9e8d71f19421b90eae3485184c4d/datasets/$REVIEW/${REVIEW}_ids.csv" -o labels.csv
+      - name: Execute paired redesign evaluation
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: python -u -m benchmarks.discovery_v5 --review "$REVIEW" --labels labels.csv --output redesign.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: discovery-v5-${{ matrix.review }}
+          path: redesign.json

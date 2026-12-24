@@ -226,3 +226,7 @@ opt-in federated metadata search, scientific evaluation, installation and
 release checklist. These capabilities do not establish autonomous systematic
 review readiness; prior retrieval recall has been low. All existing licensing,
 provenance and human-review requirements remain in force.
+
+### Corpus-first literature review
+
+Start in **Literature Review Expert** for complete database export import, native provider acquisition, adaptive screening, audit and licensed evidence handoff. See [corpus-first guide](docs/corpus-first.md). Candidate collection, screening and independent scientific acceptance are separate.

@@ -1,0 +1,42 @@
+name: Discovery v6 coverage-first development comparison
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'backend/discovery_v6.py'
+      - 'backend/discovery_v5.py'
+      - 'benchmarks/discovery_v6.py'
+      - 'tests/test_discovery_v6.py'
+      - '.github/workflows/discovery-v6.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        review: [Sanchez-Acedo_2023, Wolters_2018, Low_2023]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Download pinned review labels
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: curl -fLsS --retry 2 "https://raw.githubusercontent.com/asreview/synergy-dataset/7efde4a37bed9e8d71f19421b90eae3485184c4d/datasets/$REVIEW/${REVIEW}_ids.csv" -o labels.csv
+      - name: Execute coverage-first comparison
+        env:
+          REVIEW: ${{ matrix.review }}
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+          SEMANTIC_SCHOLAR_API_KEY: ${{ secrets.SEMANTIC_SCHOLAR_API_KEY }}
+        run: python -u -m benchmarks.discovery_v6 --review "$REVIEW" --labels labels.csv --output discovery-v6.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: discovery-v6-${{ matrix.review }}
+          path: discovery-v6.json

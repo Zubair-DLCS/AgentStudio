@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from backend import slr, slr_sessions
+from backend import slr, slr_sessions, discovery_v5, discovery_v6
 from backend.providers import generate
 from backend.slr_citations import recommendations, check_source_map
 from backend.slr_review import blank, criteria_checked, packet_cases, compare, third_template, resolve
@@ -28,10 +28,17 @@ DEFAULT_CRITERIA = [
 ]
 
 
+class CorpusContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token:str=Field(pattern=r"^[0-9a-f]{64}$")
+    record_ids:list[str]=Field(min_length=1,max_length=20)
+
 class StartRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     protocol: dict = Field(max_length=12)
     metadata_only: StrictBool
+    evidence_only: StrictBool = False
+    corpus: CorpusContext | None = None
     allow_external: StrictBool
 
 
@@ -98,11 +105,13 @@ def config():
     return provider_status()
 
 
-def execute(protocol, metadata_only, notify, *, runner=slr.run, model=None, client_factory=httpx.Client):
+def execute(protocol, metadata_only, notify, *, runner=slr.run, model=None, client_factory=httpx.Client, evidence_only=False, corpus_provenance=None):
     """The same validated CLI engine, called via API with a supplementary citation audit."""
     with client_factory(timeout=30, follow_redirects=False,
                         headers={"User-Agent":"AgentStudioResearch/0.3"}) as client:
-        report = runner(protocol, slr.PacedClient(client), metadata_only=metadata_only, notify=notify)
+        report = runner(protocol, slr.PacedClient(client), metadata_only=metadata_only, notify=notify, **({"evidence_only":True} if evidence_only else {}), **({"strict_license":True} if corpus_provenance else {}))
+    if corpus_provenance is not None:
+        report["corpus_provenance"]=corpus_provenance
     audit = None
     if report.get("draft_review"):
         notify("citation_audit", "Checking citation sufficiency separately; original claims will remain unchanged")
@@ -114,7 +123,7 @@ def execute(protocol, metadata_only, notify, *, runner=slr.run, model=None, clie
     return {"workspace":WORKSPACE_VERSION, "report":report,
             "report_sha256":slr.sha(slr.canonical(report)), "citation_audit":audit,
             "citation_audit_sha256":slr.sha(slr.canonical(audit)),
-            "mode":"metadata_only" if metadata_only else "live_model",
+            "mode":"metadata_only" if metadata_only else "evidence_only" if evidence_only else "live_model",
             "provider":provider_status()["provider"]}
 
 
@@ -125,15 +134,26 @@ def validate_start(request: StartRequest):
         slr.validate_protocol(request.protocol)
     except (ValueError, TypeError, KeyError) as exc:
         raise HTTPException(400, str(exc) if isinstance(exc,ValueError) else "Invalid protocol") from exc
-    if not request.metadata_only and not provider_status()["live_draft_available"]:
+    if request.metadata_only and request.evidence_only:
+        raise HTTPException(400,"Choose a single review mode")
+    if not request.metadata_only and not request.evidence_only and not provider_status()["live_draft_available"]:
         raise HTTPException(400, "Configure a compatible live model for synthesis, or choose metadata-only discovery")
     if any(q.get("database")=="OpenAlex" for q in request.protocol["queries"]) and not os.getenv("OPENALEX_API_KEY"):
         raise HTTPException(400, "OpenAlex requires a configured API key")
+    if request.corpus is not None:
+        from backend.corpus_search import evidence_provenance
+        try:
+            p,provenance=evidence_provenance(request.corpus.token,request.corpus.record_ids,request.protocol)
+            slr.require(p==request.protocol,"Evidence protocol cannot add unreviewed search results")
+            return provenance
+        except (ValueError,KeyError,TypeError) as exc:
+            raise HTTPException(400,"Invalid corpus selection or changed protocol") from exc
+    return None
 
 
 @router.post("/sessions")
 def start_session(request: StartRequest):
-    validate_start(request)
+    provenance=validate_start(request)
     if not RUN_LOCK.acquire(blocking=False):
         raise HTTPException(409, "A protocol run is already in progress")
     try:
@@ -158,7 +178,8 @@ def start_session(request: StartRequest):
         try:
             Thread(target=heartbeat,daemon=True).start()
             bundle = execute(request.protocol, request.metadata_only,
-                             lambda stage,message:slr_sessions.progress(token,stage,message))
+                             lambda stage,message:slr_sessions.progress(token,stage,message),
+                             **({"evidence_only":True} if request.evidence_only else {}), **({"corpus_provenance":provenance} if provenance else {}))
             checked_bundle(bundle)
             slr_sessions.finish(token,bundle=bundle)
         except Exception as exc:
@@ -201,7 +222,7 @@ def session_delete(request: SessionRequest):
 
 @router.post("/run")
 def start(request: StartRequest):
-    validate_start(request)
+    provenance=validate_start(request)
     if not RUN_LOCK.acquire(blocking=False):
         raise HTTPException(409, "A protocol run is already in progress")
     # At most 170 candidate records and ten searches; bounded queue memory.
@@ -210,7 +231,7 @@ def start(request: StartRequest):
         queue.put({"stage":stage,"message":message})
     def worker():
         try:
-            bundle = execute(request.protocol, request.metadata_only, emit)
+            bundle = execute(request.protocol, request.metadata_only, emit, **({"evidence_only":True} if request.evidence_only else {}), **({"corpus_provenance":provenance} if provenance else {}))
             queue.put({"stage":"result","bundle":bundle})
         except Exception as exc:
             # Do not disclose provider credentials or arbitrary exception text.
@@ -233,16 +254,91 @@ def start(request: StartRequest):
     return StreamingResponse(stream(), media_type="application/x-ndjson", headers={"Cache-Control":"no-cache"})
 
 
+class DiscoveryV5Request(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan: dict = Field(max_length=5)
+    allow_external: StrictBool
+
+
+@router.post("/discovery-v5")
+def start_discovery_v5(request: DiscoveryV5Request):
+    return start_discovery(request, discovery_v5.run_live)
+
+
+@router.post("/discovery-v6")
+def start_discovery_v6(request: DiscoveryV5Request):
+    """Opt-in experimental coverage-first search; same consent and lock."""
+    return start_discovery(request, lambda plan,notify:discovery_v6.live(plan,notify)[0])
+
+
+def start_discovery(request, run):
+    """Opt-in metadata discovery, with explicit external service consent."""
+    if not request.allow_external:
+        raise HTTPException(400, "External scholarly search requires consent")
+    try:
+        discovery_v5.checked_plan(request.plan)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(400, "Invalid discovery plan") from exc
+    if not RUN_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "A protocol run is already in progress")
+    queue = Queue()
+    def worker():
+        try:
+            report = run(request.plan,
+                lambda stage,message:queue.put({"stage":stage,"message":message}))
+            queue.put({"stage":"result","report":report,
+                       "report_sha256":slr.sha(slr.canonical(report))})
+        except Exception as exc:
+            queue.put({"stage":"error","message":"Discovery failed ("+type(exc).__name__+")"})
+        finally:
+            RUN_LOCK.release()
+            queue.put(None)
+    try:
+        Thread(target=worker,daemon=True).start()
+    except Exception:
+        RUN_LOCK.release()
+        raise
+    def stream():
+        while True:
+            item=queue.get()
+            if item is None:break
+            yield json.dumps(item,ensure_ascii=False)+"\n"
+    return StreamingResponse(stream(),media_type="application/x-ndjson",
+                             headers={"Cache-Control":"no-store"})
+
+
+class DiscoveryFollowupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    report: dict
+    dois: list[str] = Field(min_length=1,max_length=20)
+
+
+@router.post("/discovery-v5/followup")
+def discovery_followup(request: DiscoveryFollowupRequest):
+    """Generate a normal, independently reverified seed protocol; no I/O."""
+    try:
+        slr.require(len(slr.canonical(request.report).encode())<=MAX_REPORT_BYTES,
+                    "Oversized report")
+        return {"protocol":discovery_v5.followup(request.report,request.dois)}
+    except (ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(400,"Invalid candidate selection") from exc
+
+
 def checked_bundle(bundle):
     """Integrity/shape checks only. An export is not independent authentication."""
     slr.require(len(slr.canonical(bundle).encode()) <= MAX_REPORT_BYTES, "Oversized review report")
     slr.require(bundle.get("workspace")==WORKSPACE_VERSION and
-                bundle.get("mode") in ("metadata_only","live_model"), "Invalid workspace version/mode")
+                bundle.get("mode") in ("metadata_only","evidence_only","live_model"), "Invalid workspace version/mode")
     report=bundle["report"]
     slr.validate_protocol(report["protocol"])
     slr.require(slr.sha(slr.canonical(report))==bundle["report_sha256"],"Report hash mismatch")
     slr.require(slr.sha(slr.canonical(report["protocol"]))==report["protocol_sha256"],"Protocol hash mismatch")
     slr.require(slr.counts(report)==report["prisma"],"Record ledger mismatch")
+    if "corpus_provenance" in report:
+        p=report["corpus_provenance"]
+        slr.require(report["protocol"]["queries"]==[] and [x["doi"] for x in p["selected"]]==report["protocol"]["seed_dois"]
+            and all(slr.HASH.fullmatch(p[k]) for k in ("corpus_sha256","decisions_sha256"))
+            and (p["manifest_sha256"] is None or slr.HASH.fullmatch(p["manifest_sha256"])), "Invalid corpus provenance")
     records={r["doi"]:r for r in report["records"]}
     slr.require(len(records)==len(report["records"])<=170 and len(report["evidence"])<=300,
                 "Record/evidence budget exceeded")

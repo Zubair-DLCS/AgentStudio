@@ -15,17 +15,26 @@ const download=(blob,name)=>{const u=URL.createObjectURL(blob),a=document.create
 const headers={'Content-Type':'application/json'};
 const stageNames={protocol:'Protocol',discovery:'Discovery',screening:'Screening',retrieval:'Retrieval',synthesis:'Synthesis',citation_audit:'Citation audit',result:'Results',error:'Error'};
 
-export default function SystematicReview(){
+export default function SystematicReview({initialProtocol=null}){
  const [question,Q]=useState(''),[queries,QS]=useState(''),[seeds,S]=useState('');
  const [rows,R]=useState(15),[start,Y0]=useState(2015),[end,Y1]=useState(new Date().getFullYear());
  const [include,I]=useState(''),[exclude,X]=useState(''),[types,T]=useState(publicationTypes.slice(0,4));
  const [retrieval,RT]=useState(8),[passages,P]=useState(5),[selected,SE]=useState(24);
- const [config,CFG]=useState(null),[metadataOnly,MO]=useState(true),[consent,C]=useState(false);
+ const [config,CFG]=useState(null),[metadataOnly,MO]=useState(true),[evidenceOnly,EO]=useState(false),[consent,C]=useState(false);
  const [busy,B]=useState(false),[events,E]=useState([]),[bundle,V]=useState(null),[error,ERR]=useState(''),[exporting,EX]=useState(false);
  const [filter,F]=useState('all'),[databases,DB]=useState(['Crossref']);
  const [token,TOKEN]=useState(()=>{try{return sessionStorage.getItem(sessionKey)||'';}catch{return '';}});
  const [sessionState,SS]=useState(''),[reviewFiles,RF]=useState([null,null,null]),[reviewResult,RR]=useState(null),[reviewBusy,RB]=useState(false);
  const [planning,PL]=useState(false),[planStrategy,PS]=useState('');
+ useEffect(()=>{
+   if(!initialProtocol)return;
+   if(token||busy){ERR('A saved evidence session already exists. Export and delete it before continuing with the corpus selection.');return;}
+   const p=initialProtocol.protocol;Q(p.research_question);QS('');S(p.seed_dois.join('\n'));
+   Y0(p.year_range[0]);Y1(p.year_range[1]);T(p.eligible_types);
+   I(p.include_title_any.join('\n'));X(p.exclude_title_any.join('\n'));
+   RT(p.max_retrieval);P(p.max_passages_per_paper);SE(p.max_evidence_passages);
+   DB(['Crossref']);C(false);MO(false);EO(true);ERR('');
+ },[initialProtocol]);
  function saveToken(value){try{if(value)sessionStorage.setItem(sessionKey,value);else sessionStorage.removeItem(sessionKey);}catch{}TOKEN(value);}
  useEffect(()=>{
    if(!token)return;
@@ -92,11 +101,11 @@ export default function SystematicReview(){
      const p=protocol();
      if(p.queries.length>10||p.queries.length*Number(rows)>150)throw Error('At most 10 queries and 150 returned rows in total.');
      if(config?.durable_sessions){
-       const r=await fetch('/api/research/protocol/sessions',{method:'POST',headers,body:JSON.stringify({protocol:p,metadata_only:metadataOnly,allow_external:consent})});
+       const r=await fetch('/api/research/protocol/sessions',{method:'POST',headers,body:JSON.stringify({protocol:p,metadata_only:evidenceOnly?false:metadataOnly,...(evidenceOnly?{evidence_only:true}:{}),...(initialProtocol?{corpus:initialProtocol.corpus}:{}),allow_external:consent})});
        const data=await r.json();if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'Could not start saved review');
        SS('running');saveToken(data.token);return;
      }
-     const r=await fetch('/api/research/protocol/run' ,{method:'POST',headers,body:JSON.stringify({protocol:p,metadata_only:metadataOnly,allow_external:consent})});
+     const r=await fetch('/api/research/protocol/run' ,{method:'POST',headers,body:JSON.stringify({protocol:p,metadata_only:evidenceOnly?false:metadataOnly,...(evidenceOnly?{evidence_only:true}:{}),...(initialProtocol?{corpus:initialProtocol.corpus}:{}),allow_external:consent})});
      if(!r.ok){const d=await r.json();throw Error(typeof d.detail==='string'?d.detail:'Invalid review protocol or unavailable service.');}
      if(!r.body)throw Error('No response stream.');
      const reader=r.body.getReader(),decoder=new TextDecoder();let buffer='',gotResult=false,gotError=false;
@@ -122,13 +131,13 @@ export default function SystematicReview(){
  const actualQueries=protocol().queries;
  return <section className="slr-workspace">
    <aside className="slr-protocol">
-     <h2>Create review protocol</h2>
+     <h2>Create review protocol</h2>{initialProtocol&&<p className="slr-muted">Linked corpus selection: only the explicitly reviewed DOI records can be checked. Return to the corpus workspace to change the selection.</p>}
      <p className="slr-muted">Set the scope once. The review records exact searches, decisions and source evidence.</p>
      <fieldset disabled={busy||!!token}>
-       <label>Research question<textarea value={question} maxLength={1500} placeholder="What does the published evidence show about…?" onChange={e=>Q(e.target.value)}/></label>
-       <label>Database queries (one per line)<textarea value={queries} placeholder="Optional: defaults to the research question (first 250 characters)" onChange={e=>QS(e.target.value)}/></label>
+       <label>Research question<textarea aria-label="Research question" disabled={!!initialProtocol} value={question} maxLength={1500} placeholder="What does the published evidence show about…?" onChange={e=>Q(e.target.value)}/></label>
+       <label>Database queries (one per line)<textarea disabled={!!initialProtocol} value={queries} placeholder="Optional: defaults to the research question (first 250 characters)" onChange={e=>QS(e.target.value)}/></label>
        {config?.durable_sessions&&<>
-         <button type="button" disabled={!consent||planning||question.trim().length<5} onClick={planQueries}>{planning?'Planning…':'Suggest editable queries'}</button>
+         <button type="button" disabled={!!initialProtocol||!consent||planning||question.trim().length<5} onClick={planQueries}>{planning?'Planning…':'Suggest editable queries'}</button>
          <p className="slr-muted">Suggestions are not validated search strings. Edit before starting. {planStrategy&&('Method: '+stateText(planStrategy)+'.')}</p>
          <div className="slr-checks"><span>Search databases</span>{['Crossref','Europe PMC','OpenAlex'].map(db=><label key={db}><input type="checkbox" checked={databases.includes(db)} disabled={db==='OpenAlex'&&!config.openalex_available} onChange={e=>DB(old=>e.target.checked?[...old,db]:old.filter(x=>x!==db))}/>{db}{db==='OpenAlex'&&!config.openalex_available?' (API key required)':''}</label>)}</div>
        </>}
@@ -136,7 +145,7 @@ export default function SystematicReview(){
        <label>Results per query<input type="number" min="1" max="100" value={rows} onChange={e=>R(e.target.value)}/></label>
        <p className="slr-muted">{actualQueries.length} queries · at most {actualQueries.length*Number(rows)} database rows (limit 150).</p>
        <details><summary>Eligibility and retrieval settings</summary>
-         <label>Seed DOIs (one per line)<textarea value={seeds} onChange={e=>S(e.target.value)} placeholder="10.48550/arxiv.1706.03762"/></label>
+         <label>Seed DOIs (one per line)<textarea aria-label="Seed DOIs (one per line)" disabled={!!initialProtocol} value={seeds} onChange={e=>S(e.target.value)} placeholder="10.48550/arxiv.1706.03762"/></label>
          <label>Include any title term (one per line)<textarea value={include} onChange={e=>I(e.target.value)} placeholder="Leave blank to avoid mandatory title matching"/></label>
          <label>Exclude any title term (one per line)<textarea value={exclude} onChange={e=>X(e.target.value)}/></label>
          <div className="slr-checks"><span>Eligible publication types</span>{publicationTypes.map(type=><label key={type}><input type="checkbox" checked={types.includes(type)} onChange={e=>T(old=>e.target.checked?[...old,type]:old.filter(x=>x!==type))}/>{type}</label>)}</div>
@@ -144,8 +153,8 @@ export default function SystematicReview(){
          <label>Candidate passages per paper (max 15)<input type="number" min="1" max="15" value={passages} onChange={e=>P(e.target.value)}/></label>
          <label>Evidence passages sent to synthesis (max 40)<input type="number" min="1" max="40" value={selected} onChange={e=>SE(e.target.value)}/></label>
        </details>
-       <label>Review mode<select value={metadataOnly?'metadata':'live'} onChange={e=>MO(e.target.value==='metadata')}>
-         <option value="metadata">Metadata search and screening only</option><option value="live" disabled={!config?.live_draft_available}>Live model — retrieve, synthesize and audit</option>
+       <label>Review mode<select value={evidenceOnly?'evidence':metadataOnly?'metadata':'live'} onChange={e=>{EO(e.target.value==='evidence');MO(e.target.value==='metadata');}}>
+         <option value="metadata">Metadata search and screening only</option><option value="evidence">Licensed evidence extraction — no model calls</option><option value="live" disabled={!config?.live_draft_available}>Live model — retrieve, synthesize and audit</option>
        </select></label>
        {config&&!config.live_draft_available&&<p className="slr-muted">Live synthesis is unavailable in demo mode. Configure a supported provider to generate actual claims.</p>}
        <label className="slr-consent"><input type="checkbox" checked={consent} onChange={e=>C(e.target.checked)}/> I authorize sending this protocol and queries to scholarly services, and selected evidence to the configured model in live mode. Query suggestions may use the configured model. Saved sessions retain the private report on this local server for up to seven days.</label>
