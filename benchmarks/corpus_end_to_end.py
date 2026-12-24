@@ -11,27 +11,53 @@ import httpx
 from backend import corpus_search as c, corpus_acquire as a, slr, slr_workspace as ws
 from benchmarks.phase7_holdout import COHORT,checked_labels
 from benchmarks.published_review_discovery import DATASET_COMMIT
-# Topic-only lanes are intentionally broader than full research questions.
-TOPIC={"Ali_2024":("business process","process mining","DBLP"),
-       "Appenzeller-Herzog_2019":("Wilson disease","hepatolenticular degeneration","Europe PMC"),
-       "Viguie_2020":("climate adaptation energy demand","climate adaptation cooling","Crossref title")}
-NATIVE_QUERY={
- "Ali_2024":'("business process" OR "process mining") AND ("waiting time" OR "delay" OR "event log")',
- "Appenzeller-Herzog_2019":'("Wilson disease" OR "hepatolenticular degeneration") AND ("treatment" OR "therapy")',
- "Viguie_2020":'("climate adaptation" OR "climate change adaptation") AND ("energy demand" OR "energy consumption" OR "electricity demand" OR "cooling")'}
-PAGES=5
-# Additional conservative acquisition target; not a replacement for scientific gates.
+# Source-method-informed development revision. These are approximations of
+# original review methods, not a reproduction of restricted indexes or a
+# fresh holdout. No relevant DOI or title is used to formulate the lanes.
+METHODS = {
+ "Ali_2024": {
+   "method_source":"https://doi.org/10.1007/s12599-024-00868-5",
+   "original_indexes":["ACM DL","IEEE Xplore","Scopus","Web of Science"],
+   "limitation":"Original full-text searching and backward citation chasing are not reproduced by title-centric public indexes.",
+   "lanes":[("OpenAlex",'("event log" OR "process mining" OR "workflow mining") AND ("waiting time" OR delay OR "shelf time" OR idle)'),
+            ("OpenAIRE",'("event log" OR "process mining" OR "workflow mining") AND ("waiting time" OR delay OR idle)'),
+            ("Crossref","process mining waiting time delay"),
+            ("Crossref title","process mining performance analysis"),
+            ("DBLP","process mining"),("DBLP","event log"),
+            ("OpenAlex",'"workflow mining" AND (delay OR idle OR performance)')]},
+ "Appenzeller-Herzog_2019": {
+   "method_source":"https://doi.org/10.1111/liv.14179",
+   "original_indexes":["MEDLINE via Ovid","Embase","CENTRAL"],
+   "limitation":"Year filter approximates search ending January 2019; no Embase/CENTRAL subscription or backward reference search.",
+   "lanes":[("Europe PMC",'TITLE:"Wilson disease" OR TITLE:"Wilson\'s disease" OR TITLE:"hepatolenticular degeneration"'),
+            ("Europe PMC",'(ABSTRACT:"Wilson disease" OR ABSTRACT:"Wilson\'s disease" OR KW:"Wilson Disease") AND (penicillamine OR trientine OR zinc OR tetrathiomolybdate)'),
+            ("Europe PMC",'(TITLE:"hepatolenticular degeneration" OR ABSTRACT:"hepatolenticular degeneration") AND (treatment OR therapy OR trial)'),
+            ("Crossref title","Wilson disease treatment"),("Crossref title","hepatolenticular degeneration"),
+            ("OpenAlex",'("Wilson disease" OR "hepatolenticular degeneration") AND (penicillamine OR trientine OR zinc)'),
+            ("OpenAIRE",'"Wilson disease" AND (treatment OR therapy)')]},
+ "Viguie_2020": {
+   "method_source":"https://doi.org/10.1088/1748-9326/abc044",
+   "original_indexes":["Scopus","Web of Science"],
+   "limitation":"Original proximity search and November 2019 cutoff approximated by broader concept groups and year bounds.",
+   "years":[1900,2019],
+   "lanes":[("OpenAlex",'("climate change" OR "global warming" OR "future climate") AND ("energy demand" OR "energy consumption" OR "electricity use")'),
+            ("OpenAIRE",'("climate change" OR "global warming") AND ("energy demand" OR "energy consumption" OR "electricity demand")'),
+            ("OpenAlex",'("climate change" OR "future climate") AND ("heating demand" OR "cooling demand" OR "building energy")'),
+            ("Crossref title","climate change energy consumption"),
+            ("Crossref title","climate change heating cooling demand"),
+            ("Crossref","global warming electricity demand impacts"),
+            ("OpenAlex",'("climate change" OR "global warming") AND ("electricity load" OR "energy use" OR "energy requirements")')]}
+}
+PAGES=10
+# Preserved conservative acquisition target; not a replacement for scientific gates.
 TARGET=.95
 
 def source_plan(review):
-    s=COHORT[review];core,alt,native=TOPIC[review]
-    lanes=[("Crossref",s["queries"][0]),("Crossref title",core),
-           (native,core),(native,alt),("OpenAlex",NATIVE_QUERY[review]),
-           ("OpenAIRE",NATIVE_QUERY[review]),("OpenAlex",alt)]
-    # Keyless bounded OpenAlex basic pagination and OpenAIRE are available by
-    # default. Keys increase budgets; unavailable lanes fail visibly.
-    if os.getenv("SEMANTIC_SCHOLAR_API_KEY"):lanes.append(("Semantic Scholar",core))
-    return [{"provider":p,"query":q,"years":s["years"],"pages":PAGES} for p,q in dict.fromkeys(lanes)]
+    spec=COHORT[review];profile=METHODS[review]
+    lanes=list(profile["lanes"])
+    if os.getenv("SEMANTIC_SCHOLAR_API_KEY"):
+        lanes.append(("Semantic Scholar",spec["queries"][0]))
+    return [{"provider":p,"query":q,"years":profile.get("years",spec["years"]),"pages":PAGES} for p,q in lanes]
 
 def evaluate(review,data,collector=a.live,runner=None):
     spec=COHORT[review];plan=source_plan(review)
@@ -78,7 +104,7 @@ def evaluate(review,data,collector=a.live,runner=None):
     licensed=bool(report and retrieved and all(slr.permissive_license(r["retrieval"].get("license_url")) for r in report["records"] if "retrieval" in r))
     result={"review":review,"dataset_commit":DATASET_COMMIT,"label_sha256":slr.sha(data),"label_counts":counts,
             "scope":"Historical public-label development comparison; not new independent holdout or completeness guarantee",
-            "source_plan":plan,"source_plan_sha256":slr.sha(slr.canonical(plan)),"manifest":m,"metrics":metrics,
+            "source_method":METHODS[review],"source_plan":plan,"source_plan_sha256":slr.sha(slr.canonical(plan)),"manifest":m,"metrics":metrics,
             "published_labels_simulated":len(reviewed),"unknown_policy":"unreviewed",
             "evidence_selected":len(selected),"evidence_retrieved":retrieved,"evidence_passages":evidence_count,
             "evidence_provenance_checked":bool(report),"explicit_license_verified":licensed,"evidence_report":report,

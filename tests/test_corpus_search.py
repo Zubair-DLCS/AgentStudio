@@ -130,11 +130,12 @@ def test_explicit_license_required_for_corpus_evidence():
         assert retrieve({"doi":"10.1234/a","title":"Alpha study"},"Alpha study",client,require_license=True) is None
 
 def test_validation_plan_has_no_doi_seeds():
-    from benchmarks.corpus_end_to_end import source_plan,COHORT
+    from benchmarks.corpus_end_to_end import source_plan,COHORT,METHODS,TARGET
     for review,spec in COHORT.items():
         plan=source_plan(review)
         assert 3<=len(plan)<=8 and all(set(s)=={"provider","query","years","pages"} for s in plan)
-        assert all("10." not in s["query"] and s["years"]==spec["years"] for s in plan)
+        assert all("10." not in s["query"] and s["years"]==METHODS[review].get("years",spec["years"]) for s in plan)
+        assert sum(s["pages"] for s in plan)*100<=c.MAX_ROWS and TARGET==.95
 
 def test_public_cross_domain_index_adapters(monkeypatch,tmp_path):
     import httpx
