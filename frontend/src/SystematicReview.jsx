@@ -134,7 +134,7 @@ export default function SystematicReview({initialProtocol=null}){
      <h2>Create review protocol</h2>{initialProtocol&&<p className="slr-muted">Linked corpus selection: only the explicitly reviewed DOI records can be checked. Return to the corpus workspace to change the selection.</p>}
      <p className="slr-muted">Set the scope once. The review records exact searches, decisions and source evidence.</p>
      <fieldset disabled={busy||!!token}>
-       <label>Research question<textarea disabled={!!initialProtocol} value={question} maxLength={1500} placeholder="What does the published evidence show about…?" onChange={e=>Q(e.target.value)}/></label>
+       <label>Research question<textarea aria-label="Research question" disabled={!!initialProtocol} value={question} maxLength={1500} placeholder="What does the published evidence show about…?" onChange={e=>Q(e.target.value)}/></label>
        <label>Database queries (one per line)<textarea disabled={!!initialProtocol} value={queries} placeholder="Optional: defaults to the research question (first 250 characters)" onChange={e=>QS(e.target.value)}/></label>
        {config?.durable_sessions&&<>
          <button type="button" disabled={!!initialProtocol||!consent||planning||question.trim().length<5} onClick={planQueries}>{planning?'Planning…':'Suggest editable queries'}</button>
@@ -145,7 +145,7 @@ export default function SystematicReview({initialProtocol=null}){
        <label>Results per query<input type="number" min="1" max="100" value={rows} onChange={e=>R(e.target.value)}/></label>
        <p className="slr-muted">{actualQueries.length} queries · at most {actualQueries.length*Number(rows)} database rows (limit 150).</p>
        <details><summary>Eligibility and retrieval settings</summary>
-         <label>Seed DOIs (one per line)<textarea disabled={!!initialProtocol} value={seeds} onChange={e=>S(e.target.value)} placeholder="10.48550/arxiv.1706.03762"/></label>
+         <label>Seed DOIs (one per line)<textarea aria-label="Seed DOIs (one per line)" disabled={!!initialProtocol} value={seeds} onChange={e=>S(e.target.value)} placeholder="10.48550/arxiv.1706.03762"/></label>
          <label>Include any title term (one per line)<textarea value={include} onChange={e=>I(e.target.value)} placeholder="Leave blank to avoid mandatory title matching"/></label>
          <label>Exclude any title term (one per line)<textarea value={exclude} onChange={e=>X(e.target.value)}/></label>
          <div className="slr-checks"><span>Eligible publication types</span>{publicationTypes.map(type=><label key={type}><input type="checkbox" checked={types.includes(type)} onChange={e=>T(old=>e.target.checked?[...old,type]:old.filter(x=>x!==type))}/>{type}</label>)}</div>

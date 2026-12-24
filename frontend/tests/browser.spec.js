@@ -119,7 +119,7 @@ test('durable systematic review reconnects after refresh and deletes session', a
 test('corpus-first workspace imports, reviews and hands off exact selection', async ({page})=>{
   await page.goto('http://127.0.0.1:8000');
   await page.getByRole('button',{name:'Literature Review Expert'}).click();
-  await page.getByLabel('Research question',{exact:true}).fill('Alpha study evidence');
+  await page.getByLabel('Corpus question',{exact:true}).fill('Alpha study evidence');
   await page.getByLabel('Database exports (CSV or RIS)').setInputFiles([
     {name:'first.csv',mimeType:'text/csv',buffer:Buffer.from('Title,Abstract,DOI\nAlpha study,,10.1234/a\nBeta study,Unrelated text,10.1234/b')},
     {name:'second.ris',mimeType:'application/x-research-info-systems',buffer:Buffer.from('TY  - JOUR\nTI  - Alpha study\nAB  - Complementary abstract\nDO  - 10.1234/a\nER  -\n')}

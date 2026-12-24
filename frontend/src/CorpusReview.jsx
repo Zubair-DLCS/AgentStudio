@@ -64,7 +64,7 @@ export default function CorpusReview({onEvidence}){
   {!token?<div className="corpus-card">
     <h3>1. Create a candidate corpus</h3>
     <fieldset disabled={busy}>
-      <label>Research question<textarea value={question} onChange={e=>Q(e.target.value)} maxLength={1500}/></label>
+      <label>Corpus question<textarea value={question} onChange={e=>Q(e.target.value)} maxLength={1500}/></label>
       <label>Acquisition method<select value={method} onChange={e=>M(e.target.value)}><option value="import">Import complete database exports (recommended)</option><option value="live">Run bounded live database searches</option></select></label>
       {method==='import'?<><label>Database exports (CSV or RIS)<input type="file" accept=".csv,.ris" multiple onChange={e=>F(Array.from(e.target.files||[]))}/></label><label>Source description (optional)<input value={source} onChange={e=>S(e.target.value)} placeholder="e.g. Scopus search 24 Dec 2026"/></label><p>For CSV include Title and/or Abstract, and DOI if available. Use authorized exports only. DOI-less records are retained.</p></>:<>
         <div className="corpus-inline"><label>From year<input type="number" min="1900" max="2100" value={lo} onChange={e=>L(e.target.value)}/></label><label>To year<input type="number" min="1900" max="2100" value={hi} onChange={e=>H(e.target.value)}/></label></div>
