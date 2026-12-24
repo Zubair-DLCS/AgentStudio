@@ -222,6 +222,15 @@ def collected_evidence(doc, paper, limit):
     if paper["doi"].startswith("10.48550/arxiv."):
         require(doc["source_url"] == "https://arxiv.org/pdf/" + paper["doi"].split("arxiv.",1)[1],
                 "arXiv source route mismatch")
+    elif doc.get("format")=="Licensed repository PDF":
+        from backend.licensed_locations import safe_location,CC_BY,CC0
+        proof=doc.get("location_proof",{})
+        require(safe_location(doc["source_url"]) and proof.get("provider")=="OpenAlex"
+                and proof.get("doi")==paper["doi"] and proof.get("url")==doc["source_url"]
+                and proof.get("version") in ("publishedVersion","acceptedVersion","submittedVersion")
+                and {"cc-by":CC_BY,"cc0":CC0}.get(proof.get("license"))==doc.get("license_url")
+                and isinstance(proof.get("metadata_response_sha256"),str)
+                and HASH.fullmatch(proof["metadata_response_sha256"]), "Repository provenance mismatch")
     elif doc.get("format")=="Publisher VOR PDF":
         require(publisher_pdf_url(doc["source_url"]) and doc["source_url"] in paper.get("publisher_pdf_links",[])
                 and permissive_license(doc.get("license_url"))==permissive_license(paper.get("publisher_vor_license"))
@@ -393,7 +402,8 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
             evidence = collected_evidence(doc, paper, protocol["max_passages_per_paper"])
             row["retrieval"] = {"source_url": doc["source_url"], "source_sha256": doc["sha256"],
                                 "format": doc.get("format"), "candidate_passages": len(evidence),
-                                **({"license_url":doc["license_url"]} if evidence_only or strict_license else {})}
+                                **({"license_url":doc["license_url"]} if evidence_only or strict_license else {}),
+                                **({"location_proof":doc["location_proof"]} if "location_proof" in doc else {})}
             row.update(status="fulltext_review_required" if evidence else "retrieved_without_passages",
                        reason="independent_eligibility_and_quality_pending" if evidence else "no_relevant_extractable_passages")
             report["evidence"].extend(evidence)

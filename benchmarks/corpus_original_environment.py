@@ -121,7 +121,7 @@ def evaluate(archive, labels_data, evidence=False):
             from benchmarks.corpus_end_to_end import screen_and_extract
             reviewed,selected,report,n,retrieved,licensed=screen_and_extract(
                 token,docs,rank,labels,question,COHORT[REVIEW])
-            result.update(evidence_selection_policy="First 100 ranked records, up to 20 published positive decisions; retrospective",
+            result.update(evidence_selection_policy="First 500 ranked records, up to 20 published positive decisions; retrospective",
                           evidence_selected=len(selected),evidence_retrieved=retrieved,
                           evidence_passages=n,pdf_rights_verified=licensed,
                           evidence_provenance_checked=bool(report),technical_evidence_gate=bool(n and licensed),

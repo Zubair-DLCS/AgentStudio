@@ -62,7 +62,7 @@ def source_plan(review):
 
 def screen_and_extract(token,docs,rank,labels,question,spec,runner=None):
     reviewed=[];selected=[]
-    for i in rank[:100]:
+    for i in rank[:500]:
         d=docs[i]
         if d.doi not in labels:continue
         label=labels[d.doi]
@@ -112,8 +112,8 @@ def evaluate(review,data,collector=a.live,runner=None):
             "scope":"Historical public-label development comparison; not new independent holdout or completeness guarantee",
             "source_method":METHODS[review],"source_plan":plan,"source_plan_sha256":slr.sha(slr.canonical(plan)),"manifest":m,"metrics":metrics,
             "published_labels_simulated":len(reviewed),"unknown_policy":"unreviewed",
-            "evidence_selection_policy":"All known positives among the first 100 ranked candidates, up to 20; retrospective only",
-            "evidence_selected":len(selected),"evidence_retrieved":retrieved,"evidence_passages":evidence_count,
+            "evidence_selection_policy":"First 500 ranked candidates, up to 20 known positives in rank order; retrospective only",
+            "evidence_selected":len(selected),"evidence_selected_from_top100":sum(docs[i].id in selected for i in rank[:100]),"evidence_retrieved":retrieved,"evidence_passages":evidence_count,
             "evidence_provenance_checked":bool(report),"explicit_license_verified":licensed,"evidence_report":report,
             "evidence_outcomes":[{"doi":r["doi"],"status":r["status"],"reason":r.get("reason"),
                                   "http_status":r.get("http_status"),"error_type":r.get("error_type")}

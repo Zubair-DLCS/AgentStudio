@@ -57,3 +57,20 @@ def test_alternate_index_only_diagnostic_and_strict_identity():
     assert r["counts"]["alternate_exact_index_matches"]==1
     assert r["counts"]["missing_or_unavailable"]==1
     assert not r["execution_complete"]  # Do not weaken original Crossref coverage gate.
+
+
+def test_documentary_reconciliation_does_not_change_raw_denominator():
+    from benchmarks.doi_corrections import RECONCILIATION
+    original="10.1109/vr46266.2020.00-73"
+    spec=RECONCILIATION[original]
+    class RegistryWithCorrection(Registry):
+        def get(self,url,**kw):
+            if url.endswith(original):return response({},url,404)
+            if url.endswith(spec["candidate"]):
+                return response({"message":crossref(spec["candidate"],spec["title"])},url)
+            return super().get(url,**kw)
+    r=audit("Low_2023",{original:1},{"Crossref":RegistryWithCorrection()})
+    assert r["counts"]["denominator"]==1 and r["counts"]["missing_or_unavailable"]==1
+    assert r["counts"]["documented_canonical_verified"]==1
+    assert r["documented_reconciliation"][0]["candidate"]==spec["candidate"]
+    assert not r["execution_complete"]

@@ -36,3 +36,19 @@ jobs:
           path: |
             original-validation.json
             original-evidence.json
+  licensed-positive-controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Verify explicit licensed positive controls, independently of discovery
+        run: python -u -m benchmarks.licensed_evidence_controls --output licensed-controls.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: licensed-evidence-positive-controls
+          path: licensed-controls.json

@@ -172,3 +172,24 @@ def test_openalex_rate_limit_circuit_preserves_failure_and_other_sources(monkeyp
     assert m["acquisition"]["ledger"][0]["http_status"]==429
     assert m["acquisition"]["ledger"][0]["rate_limit_headers"]["Retry-After"]==90
     assert m["acquisition"]["ledger"][-1]["stop"]=="provider_circuit_open"
+
+
+def test_citation_expansion_uses_only_returned_openalex_references(monkeypatch,tmp_path):
+    import httpx
+    monkeypatch.setenv("AGENTSTUDIO_DB",str(tmp_path/"db.sqlite"))
+    class Client:
+        def get(self,url,**kwargs):
+            p=kwargs["params"]
+            if "search" in p:
+                items=[{"id":"https://openalex.org/W1","doi":"https://doi.org/10.1234/a","title":"Alpha",
+                        "publication_year":2020,"referenced_works":["https://openalex.org/W2","https://openalex.org/W3","https://bad.example/W4"]}]
+            else:
+                assert p["filter"].startswith("openalex:W2|W3,")
+                items=[{"id":"https://openalex.org/W2","doi":"https://doi.org/10.1234/b","title":"Alpha reference",
+                        "publication_year":2018}]
+            return httpx.Response(200,request=httpx.Request("GET",url),json={"results":items,"meta":{"count":len(items)}})
+    token,m=collect([{"provider":"OpenAlex","query":"alpha research","years":[2000,2024],"pages":1}],
+                  "alpha research",{"OpenAlex":Client()})
+    assert m["unique_records"]==2
+    assert m["acquisition"]["citation_expansion"]["returned"]==1
+    assert m["acquisition"]["ledger"][-1]["requested_work_ids"]==["W2","W3"]

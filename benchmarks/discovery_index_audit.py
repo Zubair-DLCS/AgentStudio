@@ -17,6 +17,7 @@ from backend.deep_discovery import read_response
 from backend.slr import BASE, PacedClient, canonical, doi_value, failure, norm, require, sha
 from benchmarks.discovery_v5 import COHORT, checked_labels, plan
 from benchmarks.published_review_discovery import DATASET_COMMIT
+from benchmarks.doi_corrections import RECONCILIATION
 
 PROBE_COUNT=12
 NOTICE=("Post-hoc oracle diagnostic of previously evaluated public DOI positives. "
@@ -101,6 +102,18 @@ def audit(review, labels, clients, notify=lambda *_:None):
             row=dict(doi=d,status="unavailable",**failure(exc))
             if row.get("http_status")==404:
                 row["alternate_registry"]=alternate_registry(d,clients)
+                if d in RECONCILIATION:
+                    correction=RECONCILIATION[d]
+                    proof={"original":d,**correction,"status":"documented_registry_unresolved"}
+                    if correction["candidate"]:
+                        try:
+                            verified=registry_record(correction["candidate"],clients["Crossref"],p)
+                            require(verified["canonical_doi"]==correction["candidate"] and
+                                    norm(verified["title"])==norm(correction["title"]) and
+                                    verified["year"]==correction["year"],"Canonical title/year mismatch")
+                            proof.update(status="documented_canonical_verified",registry_sha256=verified["response_sha256"])
+                        except Exception as reconciliation_exc:proof.update(**failure(reconciliation_exc))
+                    row["documented_reconciliation"]=proof
             rows.append(row)
     indexed=[r for r in rows if r["status"]=="registered"]
     sample=sorted(indexed,key=lambda r:sha(r["doi"]))[:PROBE_COUNT]
@@ -121,10 +134,13 @@ def audit(review, labels, clients, notify=lambda *_:None):
             "title_any_block":sum(r["title_block_count"]>=1 for r in indexed),
             "title_or_abstract_all_blocks":sum(r["title_abstract_block_count"]==block_n for r in indexed),
             "title_or_abstract_any_block":sum(r["title_abstract_block_count"]>=1 for r in indexed)}
+    reconciled=[r["documented_reconciliation"] for r in rows if "documented_reconciliation" in r]
+    counts["documented_canonical_verified"]=sum(r["status"]=="documented_canonical_verified" for r in reconciled)
+    counts["documented_but_registry_unresolved"]=sum(r["status"]!="documented_canonical_verified" for r in reconciled)
     summary={pname:dict(Counter(r["status"] for r in probes if r["provider"]==pname))
              for pname in sorted({r["provider"] for r in probes})}
     return {"review":review,"notice":NOTICE,"counts":counts,"title_probes":summary,
-            "registry_records":rows,"probes":probes,
+            "registry_records":rows,"probes":probes,"documented_reconciliation":reconciled,
             "unavailable_records":[r for r in rows if r["status"]=="unavailable"],
             "alias_records":[{"doi":r["doi"],"canonical_doi":r["canonical_doi"],"alias_chain":r["alias_chain"]} for r in aliases],"execution_complete":not any(
                 r["status"]=="unavailable" for r in rows) and not any(r["status"]=="failed" for r in probes)}

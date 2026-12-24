@@ -52,8 +52,14 @@ def publisher_access(item,today=None):
     links=list(dict.fromkeys(l["URL"] for l in item.get("link") or [] if isinstance(l,dict)
             and l.get("content-version")=="vor" and l.get("content-type","").lower()=="application/pdf"
             and publisher_pdf_url(l.get("URL"))))[:5]
-    if not links:return {}
-    return {"publisher_vor_license":rights.pop(),"publisher_pdf_links":links}
+    # DOI-derived routes on fixed publisher hosts are still subject to
+    # explicit current registry permission and exact PDF identity validation.
+    doi=normalize_doi(item.get("DOI") or "")
+    if re.fullmatch(r"10\.1007/[a-z0-9._-]+",doi):
+        links.append("https://link.springer.com/content/pdf/"+doi+".pdf")
+    if re.fullmatch(r"10\.1038/[a-z0-9._-]+",doi):
+        links.append("https://www.nature.com/articles/"+doi.split("/",1)[1]+".pdf")
+    return {"publisher_vor_license":rights.pop(),"publisher_pdf_links":list(dict.fromkeys(links))[:5]}
 
 def verified_pdf_identity(data,paper):
     """Verify exact DOI and normalized title in first-page text, not references."""
@@ -159,7 +165,16 @@ def retrieve(paper, objective, client, max_passages=8, *, require_license=False)
         # Try explicit publisher route first; fall back to exact PMC XML if unavailable.
         doc=retrieve_publisher(paper,objective,client,max_passages)
         if doc and doc["passages"]:return doc
-    return retrieve_pmc_or_arxiv(paper,objective,client,max_passages,require_license=require_license)
+    try:
+        doc=retrieve_pmc_or_arxiv(paper,objective,client,max_passages,require_license=require_license)
+        if doc:return doc
+    except (httpx.HTTPError,PdfReadError,ValueError):
+        if not require_license:raise
+    if require_license and paper.get("metadata_response_sha256"):
+        from backend.licensed_locations import retrieve_locations
+        try:return retrieve_locations(paper,objective,client,max_passages)
+        except (httpx.HTTPError,ValueError,TypeError,KeyError):return None
+    return None
 
 
 def balanced_evidence(evidence, limit=40):
