@@ -5,10 +5,17 @@ from backend.evidence import extract_pdf
 from backend.synthesis import synthesize
 import re
 
-def retrieve(paper, objective, client, max_passages=8):
+LICENSE=re.compile(r"https?://creativecommons\.org/(?:licenses/by/4\.0|publicdomain/zero/1\.0)/?",re.I)
+
+def permissive_license(value):
+    return value.replace("http://","https://").rstrip("/")+"/" if isinstance(value,str) and LICENSE.fullmatch(value) else None
+
+def retrieve(paper, objective, client, max_passages=8, *, require_license=False):
     doi=paper["doi"]
     match=re.fullmatch(r"10\.48550/arxiv\.([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?)",doi,re.I)
     if match:
+        license_url=paper.get("license_url")
+        if require_license and not permissive_license(license_url):return None
         with client.stream("GET","https://arxiv.org/pdf/"+match.group(1)) as response:
             response.raise_for_status()
             data=bytearray()
@@ -19,7 +26,7 @@ def retrieve(paper, objective, client, max_passages=8):
         doc=extract_pdf(bytes(data),objective)
         for p in doc["passages"]:
             p["locator"]="PDF page "+str(p["page"])
-        return {**doc,"source_url":"https://arxiv.org/pdf/"+match.group(1),"name":paper["title"][:300],"doi":doi,"source":paper,"format":"arXiv PDF","passages":doc["passages"][:max_passages]}
+        return {**doc,"source_url":"https://arxiv.org/pdf/"+match.group(1),"name":paper["title"][:300],"doi":doi,"source":paper,"format":"arXiv PDF",**({"license_url":license_url} if require_license else {}),"passages":doc["passages"][:max_passages]}
     r=client.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search",params={"query":'DOI:"'+doi+'" AND OPEN_ACCESS:Y',"format":"json","pageSize":5})
     r.raise_for_status()
     for item in r.json().get("resultList",{}).get("result",[]):
@@ -45,6 +52,14 @@ def retrieve(paper, objective, client, max_passages=8):
         require_pmc={''.join(x.itertext()).strip() for x in ids if x.get("pub-id-type")=="pmc"}
         if dois!={doi} or (require_pmc and require_pmc not in ({pmc},{pmc[3:]})):
             continue
+        license_url=None
+        if require_license:
+            licenses=root.findall("./front/article-meta/permissions/license")
+            candidates=[permissive_license(node.get("{http://www.w3.org/1999/xlink}href") or node.get("href")) for node in licenses]
+            candidates += [permissive_license(link.get("{http://www.w3.org/1999/xlink}href") or link.get("href")) for node in licenses for link in node.findall(".//ext-link")]
+            allowed={x for x in candidates if x}
+            if len(allowed)!=1:continue
+            license_url=allowed.pop()
         target=set(terms(objective))
         passages=[]
         for i,p in enumerate(root.findall(".//body//p"),1):
@@ -53,7 +68,7 @@ def retrieve(paper, objective, client, max_passages=8):
             if score and len(text)>=40:
                 passages.append({"page":1,"locator":"XML body paragraph "+str(i),"passage":text,"keyword_matches":score})
         passages.sort(key=lambda p:p["keyword_matches"],reverse=True)
-        return {"source_url":"https://www.ebi.ac.uk/europepmc/webservices/rest/"+pmc+"/fullTextXML","name":paper["title"][:300],"doi":doi,"sha256":hashlib.sha256(data).hexdigest(),"passages":passages[:max_passages],"source":paper,"format":"Europe PMC XML"}
+        return {"source_url":"https://www.ebi.ac.uk/europepmc/webservices/rest/"+pmc+"/fullTextXML","name":paper["title"][:300],"doi":doi,"sha256":hashlib.sha256(data).hexdigest(),"passages":passages[:max_passages],"source":paper,"format":"Europe PMC XML",**({"license_url":license_url} if require_license else {})}
     return None
 
 def balanced_evidence(evidence, limit=40):

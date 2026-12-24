@@ -24,7 +24,7 @@ test('research workspace displays streamed evidence and review', async ({page}) 
  {stage:'complete',message:'Research execution finished'}
  ].map(e=>JSON.stringify(e)).join('\n')+'\n'}));
  await page.goto('http://127.0.0.1:8000');
- await page.getByRole('button',{name:'Literature Review Expert'}).click();
+ await page.getByRole('button',{name:'Quick literature search'}).click();
  await page.getByLabel('Research objective').fill('RF jamming');
  const review = page.getByRole('button',{name:'Run autonomous review'});
  const consent = page.getByRole('checkbox',{name:/I authorize sending search queries/});
@@ -114,4 +114,35 @@ test('durable systematic review reconnects after refresh and deletes session', a
  await page.getByRole('button',{name:'Delete saved session and start another'}).click();
  await expect(page.getByText(/Saved review session/)).toHaveCount(0);
  expect(deleted).toBe(true);
+});
+
+test('corpus-first workspace imports, reviews and hands off exact selection', async ({page})=>{
+  await page.goto('http://127.0.0.1:8000');
+  await page.getByRole('button',{name:'Literature Review Expert'}).click();
+  await page.getByLabel('Research question',{exact:true}).fill('Alpha study evidence');
+  await page.getByLabel('Database exports (CSV or RIS)').setInputFiles([
+    {name:'first.csv',mimeType:'text/csv',buffer:Buffer.from('Title,Abstract,DOI\nAlpha study,,10.1234/a\nBeta study,Unrelated text,10.1234/b')},
+    {name:'second.ris',mimeType:'application/x-research-info-systems',buffer:Buffer.from('TY  - JOUR\nTI  - Alpha study\nAB  - Complementary abstract\nDO  - 10.1234/a\nER  -\n')}
+  ]);
+  await page.getByRole('button',{name:'Create corpus',exact:true}).click();
+  await expect(page.getByText('Complementary abstract',{exact:true})).toBeVisible();
+  await page.getByLabel('Decision for record 0').selectOption('1');
+  await page.getByLabel('Reason for record 0').fill('Relevant intervention');
+  await page.getByRole('button',{name:'Submit screening decisions'}).click();
+  await expect(page.getByText('1 remaining.',{exact:false})).toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'Literature Review Expert'}).click();
+  await expect(page.getByText('1 remaining.',{exact:false})).toBeVisible();
+  await page.getByRole('checkbox',{name:'Alpha study'}).check();
+  await page.getByRole('button',{name:'Continue to evidence verification (1)'}).click();
+  await expect(page.getByText('Linked corpus selection:',{exact:false})).toBeVisible();
+  await expect(page.getByLabel('Review mode')).toHaveValue('evidence');
+  await expect(page.getByLabel('Research question',{exact:true})).toHaveValue('Alpha study evidence');
+  await page.getByText('Eligibility and retrieval settings',{exact:true}).click();
+  await expect(page.getByLabel('Seed DOIs (one per line)')).toHaveValue('10.1234/a');
+  await expect(page.getByRole('button',{name:'Run systematic review'})).toBeDisabled();
+  await page.getByRole('button',{name:'Literature Review Expert'}).click();
+  page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:'Delete corpus',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Create corpus',exact:true})).toBeVisible();
 });

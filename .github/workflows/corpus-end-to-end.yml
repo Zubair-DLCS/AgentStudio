@@ -1,0 +1,45 @@
+name: Corpus-first live acquisition and evidence validation
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'backend/corpus_*.py'
+      - 'backend/slr.py'
+      - 'backend/autonomous.py'
+      - 'backend/slr_workspace.py'
+      - 'benchmarks/corpus_end_to_end.py'
+      - '.github/workflows/corpus-end-to-end.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        review: [Ali_2024, Appenzeller-Herzog_2019, Viguie_2020]
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Download pinned public review annotations
+        env:
+          REVIEW: ${{ matrix.review }}
+        run: curl -fLsS --retry 2 "https://raw.githubusercontent.com/asreview/synergy-dataset/7efde4a37bed9e8d71f19421b90eae3485184c4d/datasets/$REVIEW/${REVIEW}_ids.csv" -o labels.csv
+      - name: Execute live candidate acquisition, screening and licensed evidence
+        env:
+          REVIEW: ${{ matrix.review }}
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+          SEMANTIC_SCHOLAR_API_KEY: ${{ secrets.SEMANTIC_SCHOLAR_API_KEY }}
+        run: python -u -m benchmarks.corpus_end_to_end --review "$REVIEW" --labels labels.csv --output validation.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: corpus-end-to-end-${{ matrix.review }}
+          path: validation.json

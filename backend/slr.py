@@ -18,7 +18,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from backend.autonomous import retrieve, balanced_evidence
+from backend.autonomous import retrieve, balanced_evidence, permissive_license
 from backend.research import BASE, normalize_doi, record
 from backend.synthesis import synthesize, quarantine_passage
 
@@ -172,6 +172,9 @@ def exact_metadata(doi, client):
                  "authors": [a.get("name", "") for a in item.get("creators", [])],
                  "year": item.get("publicationYear"), "source": "DataCite",
                  "publication_type": "preprint", "registry_update": False}
+        licenses={permissive_license(x.get("rightsUri")) for x in item.get("rightsList",[]) if isinstance(x,dict)}
+        licenses.discard(None)
+        if len(licenses)==1:paper["license_url"]=licenses.pop()
     else:
         response = client.get(BASE + "/works/" + quote(doi, safe="/"))
         response.raise_for_status()
@@ -282,7 +285,7 @@ def search_rows(database, response):
     return body["results"],body["meta"]["count"],"doi"
 
 
-def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_only=False, notify=None):
+def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_only=False, notify=None, evidence_only=False, strict_license=False):
     validate_protocol(protocol)
     notify = notify or (lambda *_: None)
     notify("protocol", "Protocol validated; beginning bounded discovery")
@@ -373,13 +376,16 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
         notify("retrieval", f"Retrieving eligible metadata candidate {attempts} of at most {protocol['max_retrieval']}")
         try:
             doc = retrieval(paper, protocol["research_question"], client,
-                            max_passages=protocol["max_passages_per_paper"])
+                            max_passages=protocol["max_passages_per_paper"],
+                            **({"require_license":True} if evidence_only or strict_license else {}))
             if not doc:
                 row.update(status="not_retrieved", reason="no_supported_open_access_route")
                 continue
+            if evidence_only or strict_license:require(permissive_license(doc.get("license_url")), "Explicit permissive source license required")
             evidence = collected_evidence(doc, paper, protocol["max_passages_per_paper"])
             row["retrieval"] = {"source_url": doc["source_url"], "source_sha256": doc["sha256"],
-                                "format": doc.get("format"), "candidate_passages": len(evidence)}
+                                "format": doc.get("format"), "candidate_passages": len(evidence),
+                                **({"license_url":doc["license_url"]} if evidence_only or strict_license else {})}
             row.update(status="fulltext_review_required" if evidence else "retrieved_without_passages",
                        reason="independent_eligibility_and_quality_pending" if evidence else "no_relevant_extractable_passages")
             report["evidence"].extend(evidence)
@@ -389,8 +395,8 @@ def run(protocol, client, *, retrieval=retrieve, writer=synthesize, metadata_onl
     report["search_complete"] = all(q["status"] == "completed" for q in report["searches"])
     selected = balanced_evidence(report["evidence"], protocol["max_evidence_passages"])
     report["draft_evidence"] = selected
-    report["draft_status"] = "not_requested" if metadata_only else "abstained_no_evidence"
-    if not metadata_only and selected:
+    report["draft_status"] = "not_requested" if metadata_only else "not_requested_evidence_only" if evidence_only else "abstained_no_evidence"
+    if not metadata_only and not evidence_only and selected:
         notify("synthesis", f"Writing and auditing claims against {len(selected)} selected passages")
         try:
             draft = writer(protocol["research_question"], selected, revise=True)
