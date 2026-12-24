@@ -123,6 +123,15 @@ def retrieve_pmc_or_arxiv(paper, objective, client, max_passages=8, *, require_l
         if (not isinstance(item.get("doi"),str) or normalize_doi(item["doi"])!=doi
                 or item.get("isOpenAccess")!="Y" or not isinstance(pmc,str) or not re.fullmatch(r"PMC[0-9]+",pmc)):
             continue
+        if require_license:
+            # NCBI BioC is a separately hosted OA full-text service. Its own
+            # document identity and article-level rights must independently pass.
+            from backend.bioc_access import retrieve_bioc
+            try:
+                doc=retrieve_bioc(pmc,paper,objective,client,max_passages)
+                if doc:return doc
+            except (httpx.HTTPError,ValueError,TypeError,KeyError):
+                pass
         with client.stream("GET","https://www.ebi.ac.uk/europepmc/webservices/rest/"+pmc+"/fullTextXML") as response:
             response.raise_for_status()
             data=bytearray()
