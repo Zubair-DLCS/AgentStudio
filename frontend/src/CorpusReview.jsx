@@ -14,7 +14,7 @@ async function encode(file){const a=new Uint8Array(await file.arrayBuffer());let
 const defaultSources=[{provider:'Crossref',query:'',pages:5},{provider:'Crossref title',query:'',pages:5}];
 export default function CorpusReview({onEvidence}){
  const [token,T]=useState(getToken),[question,Q]=useState(''),[method,M]=useState('import'),[files,F]=useState([]),[source,S]=useState('');
- const [sources,SS]=useState(defaultSources),[providers,P]=useState(['Crossref','Crossref title','Europe PMC','DBLP','Semantic Scholar']);
+ const [sources,SS]=useState(defaultSources),[providers,P]=useState(['Crossref','Crossref title','Europe PMC','DBLP','Semantic Scholar','OpenAlex','OpenAIRE']);
  const [lo,L]=useState(2000),[hi,H]=useState(new Date().getFullYear()),[consent,C]=useState(false),[busy,B]=useState(false),[error,E]=useState('');
  const [audit,A]=useState(null),[batch,R]=useState(null),[reasons,RS]=useState({}),[selected,SE]=useState([]);
  const [staged,ST]=useState({});
@@ -39,8 +39,8 @@ export default function CorpusReview({onEvidence}){
  }
  function route(domain){
   const q=question.trim();
-  const native=domain==='computing'?'DBLP':domain==='medicine'?'Europe PMC':'Crossref title';
-  SS([{provider:'Crossref',query:q,pages:5},{provider:native,query:q,pages:5},...(native==='Crossref title'?[]:[{provider:'Crossref title',query:q,pages:5}])]);
+  const native=domain==='computing'?'DBLP':domain==='medicine'?'Europe PMC':'OpenAIRE';
+  SS([{provider:'Crossref',query:q,pages:5},{provider:native,query:q,pages:5},{provider:'OpenAlex',query:q,pages:5},...(native==='OpenAIRE'?[]:[{provider:'OpenAIRE',query:q,pages:5}])]);
  }
  async function commit(){
   B(true);E('');

@@ -15,16 +15,21 @@ from benchmarks.published_review_discovery import DATASET_COMMIT
 TOPIC={"Ali_2024":("business process","process mining","DBLP"),
        "Appenzeller-Herzog_2019":("Wilson disease","hepatolenticular degeneration","Europe PMC"),
        "Viguie_2020":("climate adaptation energy demand","climate adaptation cooling","Crossref title")}
+NATIVE_QUERY={
+ "Ali_2024":'("business process" OR "process mining") AND ("waiting time" OR "delay" OR "event log")',
+ "Appenzeller-Herzog_2019":'("Wilson disease" OR "hepatolenticular degeneration") AND ("treatment" OR "therapy")',
+ "Viguie_2020":'("climate adaptation" OR "climate change adaptation") AND ("energy demand" OR "energy consumption" OR "electricity demand" OR "cooling")'}
 PAGES=5
 # Additional conservative acquisition target; not a replacement for scientific gates.
 TARGET=.95
 
 def source_plan(review):
     s=COHORT[review];core,alt,native=TOPIC[review]
-    lanes=[("Crossref",s["queries"][0]),("Crossref title",core),("Crossref",alt),
-           (native,core),(native,alt),("Crossref",s["queries"][1])]
-    # Optional provider credentials are recorded in the actual plan.
-    if os.getenv("OPENALEX_API_KEY"):lanes.append(("OpenAlex",s["queries"][0]))
+    lanes=[("Crossref",s["queries"][0]),("Crossref title",core),
+           (native,core),(native,alt),("OpenAlex",NATIVE_QUERY[review]),
+           ("OpenAIRE",NATIVE_QUERY[review]),("OpenAlex",alt)]
+    # Keyless bounded OpenAlex basic pagination and OpenAIRE are available by
+    # default. Keys increase budgets; unavailable lanes fail visibly.
     if os.getenv("SEMANTIC_SCHOLAR_API_KEY"):lanes.append(("Semantic Scholar",core))
     return [{"provider":p,"query":q,"years":s["years"],"pages":PAGES} for p,q in dict.fromkeys(lanes)]
 

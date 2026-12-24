@@ -51,8 +51,7 @@ async def import_many(request:Request):
 
 @router.get("/config")
 def config():
-    return {"providers":["Crossref","Crossref title","Europe PMC","DBLP","Semantic Scholar"]+
-            (["OpenAlex"] if os.getenv("OPENALEX_API_KEY") else []),
+    return {"providers":["Crossref","Crossref title","Europe PMC","DBLP","Semantic Scholar","OpenAlex","OpenAIRE"],
             "semantic_scholar_key_configured":bool(os.getenv("SEMANTIC_SCHOLAR_API_KEY"))}
 
 @router.get("/{token}/next")
@@ -92,7 +91,7 @@ def delete(token:str):
 
 class Source(BaseModel):
     model_config=ConfigDict(extra="forbid")
-    provider:Literal["Crossref","Crossref title","Europe PMC","OpenAlex","DBLP","Semantic Scholar"]
+    provider:Literal["Crossref","Crossref title","Europe PMC","OpenAlex","DBLP","Semantic Scholar","OpenAIRE"]
     query:str=Field(min_length=3,max_length=500)
     years:list[StrictInt]=Field(min_length=2,max_length=2)
     pages:StrictInt=Field(ge=1,le=20)

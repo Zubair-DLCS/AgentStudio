@@ -135,3 +135,17 @@ def test_validation_plan_has_no_doi_seeds():
         plan=source_plan(review)
         assert 3<=len(plan)<=8 and all(set(s)=={"provider","query","years","pages"} for s in plan)
         assert all("10." not in s["query"] and s["years"]==spec["years"] for s in plan)
+
+def test_public_cross_domain_index_adapters(monkeypatch,tmp_path):
+    import httpx
+    from backend.corpus_acquire import request,parse
+    monkeypatch.setenv("AGENTSTUDIO_DB",str(tmp_path/"db.sqlite"))
+    _,params,_=request("OpenAlex","climate adaptation",1900,2021,"*",1,None,None)
+    assert params["page"]==2 and "cursor" not in params and "api_key" not in params
+    _,params,_=request("OpenAIRE","climate adaptation",1900,2021,"*",1,None,None)
+    assert params["page"]==2 and params["fromPublicationYear"]==1900
+    x={"header":{"numFound":1},"results":[{"mainTitle":"Climate adaptation","descriptions":["Climate adaptation evidence"],"pids":[{"scheme":"doi","value":"10.1234/a"}]}]}
+    _,_,_,fn=parse("OpenAIRE",x)
+    assert fn(x["results"][0])==("Climate adaptation","Climate adaptation evidence","10.1234/a",None)
+    x["results"][0]["pids"].append({"scheme":"doi","value":"10.1234/b"})
+    assert fn(x["results"][0])[2]==""

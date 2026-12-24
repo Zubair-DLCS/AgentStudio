@@ -1,7 +1,7 @@
 """Bounded, provider-native candidate collection; no search result grants PDF rights."""
 import csv,io,os,html,re
 import httpx
-from backend.slr import BASE,PacedClient,require,sha,failure,canonical
+from backend.slr import BASE,PacedClient,require,sha,failure,canonical,doi_value
 from backend.deep_discovery import read_response
 from backend.corpus_search import create,MAX_ROWS,MAX_BYTES
 
@@ -9,7 +9,8 @@ EP="https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 OA="https://api.openalex.org/works"
 DBLP="https://api.dblp.org/v1/search/publ/api"
 S2="https://api.semanticscholar.org/graph/v1/paper/search"
-PROVIDERS=("Crossref","Crossref title","Europe PMC","OpenAlex","DBLP","Semantic Scholar")
+AIRE="https://api.openaire.eu/graph/v3/research-products"
+PROVIDERS=("Crossref","Crossref title","Europe PMC","OpenAlex","DBLP","Semantic Scholar","OpenAIRE")
 PAGE=100
 
 def request(provider,query,lo,hi,cursor,page,oa_key,ss_key):
@@ -25,9 +26,16 @@ def request(provider,query,lo,hi,cursor,page,oa_key,ss_key):
     if provider=="Semantic Scholar":
         require(page<10,"Semantic Scholar relevance API limit")
         return S2,{"query":query,"year":f"{lo}-{hi}","fields":"externalIds,title,abstract,year","limit":PAGE,"offset":page*PAGE},({"x-api-key":ss_key} if ss_key else {})
-    require(provider=="OpenAlex" and bool(oa_key),"OpenAlex credentials not configured")
-    return OA,{"search":query,"filter":f"from_publication_date:{lo}-01-01,to_publication_date:{hi}-12-31",
-               "per_page":PAGE,"cursor":cursor,"select":"doi,title,abstract_inverted_index","api_key":oa_key},{}
+    if provider=="OpenAIRE":
+        return AIRE,{"search":query,"type":"publication","fromPublicationYear":lo,"toPublicationYear":hi,
+                     "page":page+1,"pageSize":PAGE},{}
+    require(provider=="OpenAlex","Unknown search provider")
+    params={"search":query,"filter":f"from_publication_date:{lo}-01-01,to_publication_date:{hi}-12-31",
+            "per_page":PAGE,"select":"doi,title,abstract_inverted_index"}
+    # Public basic pagination is documented for bounded searches; only keyed
+    # clients use cursor pagination past the first page.
+    params.update({"cursor":cursor,"api_key":oa_key} if oa_key else {"page":page+1})
+    return OA,params,{}
 
 def parse(provider,x):
     nxt=None
@@ -46,6 +54,15 @@ def parse(provider,x):
     elif provider=="Semantic Scholar":
         items=x["data"];total=x["total"]
         extract=lambda t:(t.get("title",""),t.get("abstract",""),(t.get("externalIds") or {}).get("DOI",""),None)
+    elif provider=="OpenAIRE":
+        items=x["results"];total=x["header"]["numFound"]
+        def extract(t):
+            ids={doi_value(p.get("value")) for p in (t.get("pids") or []) if isinstance(p,dict) and p.get("scheme","").lower()=="doi"}
+            ids.discard(None)
+            # A version-cluster with ambiguous DOI identity is retained without
+            # assigning one DOI arbitrarily. Descriptions are screening metadata.
+            descriptions=[d for d in (t.get("descriptions") or []) if isinstance(d,str)]
+            return t.get("mainTitle",""),max(descriptions,key=len,default=""),next(iter(ids)) if len(ids)==1 else "",None
     else:
         items=x["results"];nxt=x["meta"].get("next_cursor");total=x["meta"]["count"]
         def extract(t):
@@ -65,7 +82,7 @@ def collect(specs,question,clients,oa_key=None,ss_key=None):
     rows=[];ledger=[];bytes_estimate=0
     for idx,s in enumerate(specs):
         p,q=s["provider"],s["query"];lo,hi=s["years"];pages=s["pages"]
-        cursor="*";seen=set();cursors={cursor};offset=p in ("DBLP","Semantic Scholar")
+        cursor="*";seen=set();cursors={cursor};offset=p in ("DBLP","Semantic Scholar","OpenAIRE") or (p=="OpenAlex" and not oa_key)
         for page in range(pages):
             entry={"source":idx,"provider":p,"query":q,"years":[lo,hi],"page":page+1,"status":"failed"}
             ledger.append(entry)
