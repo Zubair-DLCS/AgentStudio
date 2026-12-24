@@ -79,18 +79,28 @@ def collect(specs,question,clients,oa_key=None,ss_key=None):
         require(p in PROVIDERS and p in clients and isinstance(q,str) and 3<=len(q)<=500 and type(lo) is int and type(hi) is int
                 and 1900<=lo<=hi<=2100 and type(pages) is int and 1<=pages<=20 and (p!="Semantic Scholar" or pages<=10),"Invalid source plan")
     require(sum(s["pages"] for s in specs)*PAGE<=MAX_ROWS,"Corpus row budget exceeded")
-    rows=[];ledger=[];bytes_estimate=0
+    rows=[];ledger=[];bytes_estimate=0;rate_limited=set()
     for idx,s in enumerate(specs):
         p,q=s["provider"],s["query"];lo,hi=s["years"];pages=s["pages"]
         cursor="*";seen=set();cursors={cursor};offset=p in ("DBLP","Semantic Scholar","OpenAIRE") or (p=="OpenAlex" and not oa_key)
         for page in range(pages):
             entry={"source":idx,"provider":p,"query":q,"years":[lo,hi],"page":page+1,"status":"failed"}
             ledger.append(entry)
+            if p in rate_limited:
+                entry.update(status="failed",error_type="ProviderRateLimit",stop="provider_circuit_open")
+                break
             try:
                 url,params,headers=request(p,q,lo,hi,cursor,page,oa_key,ss_key)
                 kwargs={"params":params,"follow_redirects":False}
                 if headers:kwargs["headers"]=headers
                 r=clients[p].get(url,**kwargs);entry.update(http_status=r.status_code,response_sha256=sha(r.content))
+                # Never retain response bodies (they may echo credentials).
+                for header in ("Retry-After","X-RateLimit-Remaining","X-RateLimit-Credits-Remaining"):
+                    value=r.headers.get(header,"")
+                    if value.isascii() and value.isdecimal() and len(value)<12:
+                        entry.setdefault("rate_limit_headers",{})[header]=int(value)
+                if r.status_code==429:
+                    rate_limited.add(p)
                 items,total,nxt,extract=parse(p,read_response(r))
                 signature=sha(canonical(items));require(signature not in seen,"Repeated result page");seen.add(signature)
                 parsed=[];filtered=0
@@ -112,7 +122,10 @@ def collect(specs,question,clients,oa_key=None,ss_key=None):
                     cursor=nxt;cursors.add(cursor)
                 if page+1==pages:entry["stop"]="budget"
             except Exception as exc:
-                entry.update(status="failed",**failure(exc));break
+                entry.update(status="failed",**failure(exc))
+                if p=="OpenAlex" and isinstance(exc,TimeoutError):
+                    rate_limited.add(p)
+                break
     require(rows,"No records collected")
     f=io.StringIO();w=csv.writer(f);w.writerow(["title","abstract","doi"]);w.writerows(rows)
     report={"ledger":ledger,"execution_complete":all(x["status"]=="completed" for x in ledger),
@@ -123,4 +136,5 @@ def live(specs,question):
     with httpx.Client(timeout=25,follow_redirects=False,headers={"User-Agent":"AgentStudioResearch/2.0"}) as c:
         clients={p:PacedClient(c,min_interval=2,max_cooldown=60) for p in PROVIDERS}
         clients["Crossref title"]=clients["Crossref"]
+        clients["OpenAlex"]=PacedClient(c,min_interval=3,max_cooldown=120,attempts=3,retry_base=10)
         return collect(specs,question,clients,os.getenv("OPENALEX_API_KEY"),os.getenv("SEMANTIC_SCHOLAR_API_KEY"))

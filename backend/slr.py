@@ -18,7 +18,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from backend.autonomous import retrieve, balanced_evidence, permissive_license
+from backend.autonomous import retrieve, balanced_evidence, permissive_license, publisher_access, publisher_pdf_url
 from backend.research import BASE, normalize_doi, record
 from backend.synthesis import synthesize, quarantine_passage
 
@@ -142,6 +142,9 @@ class PacedClient:
             self.next_request = self.clock() + self.min_interval
             if response.status_code not in (408,429,500,502,503,504):
                 return response
+            if response.status_code==429 and response.headers.get("X-RateLimit-Credits-Remaining")=="0":
+                # Documented exhausted daily quota: retries cannot restore it.
+                return response
             value = response.headers.get("Retry-After", "")
             try:
                 wait = int(value) if value.isascii() and value.isdecimal() and len(value) < 12 else (
@@ -182,6 +185,7 @@ def exact_metadata(doi, client):
         paper = record(item)
         paper.update(publication_type=item.get("type"),
                      registry_update=bool(item.get("update-to") or item.get("updated-by")))
+        paper.update(publisher_access(item))
     require(paper["doi"] == doi and isinstance(paper["title"], str) and paper["title"].strip(), "Registry identity mismatch")
     paper["metadata_response_sha256"] = sha(response.content)
     return paper
@@ -214,10 +218,14 @@ def collected_evidence(doc, paper, limit):
             and isinstance(doc["sha256"], str) and HASH.fullmatch(doc["sha256"]), "Retrieved source identity/hash invalid")
     u = urlsplit(doc["source_url"])
     require(u.scheme == "https" and not u.username and not u.password and not u.fragment
-            and u.port in (None, 443) and u.hostname in ("arxiv.org", "www.ebi.ac.uk"), "Unsupported source URL")
+            and u.port in (None, 443), "Unsupported source URL")
     if paper["doi"].startswith("10.48550/arxiv."):
         require(doc["source_url"] == "https://arxiv.org/pdf/" + paper["doi"].split("arxiv.",1)[1],
                 "arXiv source route mismatch")
+    elif doc.get("format")=="Publisher VOR PDF":
+        require(publisher_pdf_url(doc["source_url"]) and doc["source_url"] in paper.get("publisher_pdf_links",[])
+                and permissive_license(doc.get("license_url"))==permissive_license(paper.get("publisher_vor_license"))
+                and permissive_license(doc.get("license_url")), "Publisher source rights or provenance mismatch")
     else:
         require(u.hostname == "www.ebi.ac.uk" and not u.query and
                 re.fullmatch(r"/europepmc/webservices/rest/PMC[0-9]+/fullTextXML", u.path),

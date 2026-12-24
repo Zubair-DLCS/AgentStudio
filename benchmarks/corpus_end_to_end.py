@@ -20,7 +20,7 @@ METHODS = {
    "original_indexes":["ACM DL","IEEE Xplore","Scopus","Web of Science"],
    "limitation":"Original full-text searching and backward citation chasing are not reproduced by title-centric public indexes.",
    "lanes":[("OpenAlex",'("event log" OR "process mining" OR "workflow mining") AND ("waiting time" OR delay OR "shelf time" OR idle)'),
-            ("OpenAIRE",'("event log" OR "process mining" OR "workflow mining") AND ("waiting time" OR delay OR idle)'),
+            ("OpenAIRE",'"process mining" AND "waiting time"'),
             ("Crossref","process mining waiting time delay"),
             ("Crossref title","process mining performance analysis"),
             ("DBLP","process mining"),("DBLP","event log"),
@@ -34,19 +34,19 @@ METHODS = {
             ("Europe PMC",'(TITLE:"hepatolenticular degeneration" OR ABSTRACT:"hepatolenticular degeneration") AND (treatment OR therapy OR trial)'),
             ("Crossref title","Wilson disease treatment"),("Crossref title","hepatolenticular degeneration"),
             ("OpenAlex",'("Wilson disease" OR "hepatolenticular degeneration") AND (penicillamine OR trientine OR zinc)'),
-            ("OpenAIRE",'"Wilson disease" AND (treatment OR therapy)')]},
+            ("OpenAIRE",'"Wilson disease" AND "treatment"')]},
  "Viguie_2020": {
    "method_source":"https://doi.org/10.1088/1748-9326/abc044",
    "original_indexes":["Scopus","Web of Science"],
    "limitation":"Original proximity search and November 2019 cutoff approximated by broader concept groups and year bounds.",
    "years":[1900,2019],
    "lanes":[("OpenAlex",'("climate change" OR "global warming" OR "future climate") AND ("energy demand" OR "energy consumption" OR "electricity use")'),
-            ("OpenAIRE",'("climate change" OR "global warming") AND ("energy demand" OR "energy consumption" OR "electricity demand")'),
+            ("OpenAIRE",'"climate change" AND "energy demand"'),
             ("OpenAlex",'("climate change" OR "future climate") AND ("heating demand" OR "cooling demand" OR "building energy")'),
             ("Crossref title","climate change energy consumption"),
             ("Crossref title","climate change heating cooling demand"),
             ("Crossref","global warming electricity demand impacts"),
-            ("OpenAlex",'("climate change" OR "global warming") AND ("electricity load" OR "energy use" OR "energy requirements")')]}
+            ("OpenAIRE",'"global warming" AND "energy consumption"')]}
 }
 PAGES=10
 # Preserved conservative acquisition target; not a replacement for scientific gates.
@@ -57,25 +57,10 @@ def source_plan(review):
     lanes=list(profile["lanes"])
     if os.getenv("SEMANTIC_SCHOLAR_API_KEY"):
         lanes.append(("Semantic Scholar",spec["queries"][0]))
-    return [{"provider":p,"query":q,"years":profile.get("years",spec["years"]),"pages":PAGES} for p,q in lanes]
+    return [{"provider":p,"query":q,"years":profile.get("years",spec["years"]),
+             "pages":5 if p=="OpenAlex" and not os.getenv("OPENALEX_API_KEY") else PAGES} for p,q in lanes]
 
-def evaluate(review,data,collector=a.live,runner=None):
-    spec=COHORT[review];plan=source_plan(review)
-    # No gold identifiers are passed to the acquisition or ranking implementation.
-    token,manifest=collector(plan,spec["question"])
-    question,m,docs,_=c.read(token)
-    rank=c.CorpusRanker(docs,question).rank({})
-    counts,labels,conflicts=checked_labels(data,spec)
-    positive={d for d,v in labels.items() if v==1}
-    negative={d for d,v in labels.items() if v==0}
-    found={d.doi for d in docs if d.doi}
-    # All candidate DOI records form acquisition denominator; no unknown-as-negative.
-    def metric(indices):
-        ids={docs[i].doi for i in indices if docs[i].doi}
-        return {"recovered":len(ids&positive),"denominator":len(positive),
-                "recall":len(ids&positive)/len(positive),"known_excluded":len(ids&negative),
-                "unknown":len(ids-set(labels)),"unique_dois":len(ids)}
-    metrics={"acquisition":metric(range(len(docs))),"rank_top100":metric(rank[:100]),"rank_top500":metric(rank[:500])}
+def screen_and_extract(token,docs,rank,labels,question,spec,runner=None):
     reviewed=[];selected=[]
     for i in rank[:100]:
         d=docs[i]
@@ -83,7 +68,7 @@ def evaluate(review,data,collector=a.live,runner=None):
         label=labels[d.doi]
         c.decide(token,d.id,label,"Published review annotation, retrospective simulation only")
         reviewed.append(d.id)
-        if label==1 and len(selected)<5:selected.append(d.id)
+        if label==1 and len(selected)<20:selected.append(d.id)
     report=None;provenance=None
     if selected:
         p={"protocol":slr.VERSION,"research_question":question,"queries":[],"seed_dois":[],
@@ -102,12 +87,37 @@ def evaluate(review,data,collector=a.live,runner=None):
     evidence_count=len(report["evidence"]) if report else 0
     retrieved=sum("retrieval" in r for r in report["records"]) if report else 0
     licensed=bool(report and retrieved and all(slr.permissive_license(r["retrieval"].get("license_url")) for r in report["records"] if "retrieval" in r))
+    return reviewed,selected,report,evidence_count,retrieved,licensed
+
+def evaluate(review,data,collector=a.live,runner=None):
+    spec=COHORT[review];plan=source_plan(review)
+    # No gold identifiers are passed to the acquisition or ranking implementation.
+    token,manifest=collector(plan,spec["question"])
+    question,m,docs,_=c.read(token)
+    rank=c.CorpusRanker(docs,question).rank({})
+    counts,labels,conflicts=checked_labels(data,spec)
+    positive={d for d,v in labels.items() if v==1}
+    negative={d for d,v in labels.items() if v==0}
+    found={d.doi for d in docs if d.doi}
+    # All candidate DOI records form acquisition denominator; no unknown-as-negative.
+    def metric(indices):
+        ids={docs[i].doi for i in indices if docs[i].doi}
+        return {"recovered":len(ids&positive),"denominator":len(positive),
+                "recall":len(ids&positive)/len(positive),"known_excluded":len(ids&negative),
+                "unknown":len(ids-set(labels)),"unique_dois":len(ids)}
+    metrics={"acquisition":metric(range(len(docs))),"rank_top100":metric(rank[:100]),"rank_top500":metric(rank[:500])}
+    reviewed,selected,report,evidence_count,retrieved,licensed=screen_and_extract(
+        token,docs,rank,labels,question,spec,runner)
     result={"review":review,"dataset_commit":DATASET_COMMIT,"label_sha256":slr.sha(data),"label_counts":counts,
             "scope":"Historical public-label development comparison; not new independent holdout or completeness guarantee",
             "source_method":METHODS[review],"source_plan":plan,"source_plan_sha256":slr.sha(slr.canonical(plan)),"manifest":m,"metrics":metrics,
             "published_labels_simulated":len(reviewed),"unknown_policy":"unreviewed",
+            "evidence_selection_policy":"All known positives among the first 100 ranked candidates, up to 20; retrospective only",
             "evidence_selected":len(selected),"evidence_retrieved":retrieved,"evidence_passages":evidence_count,
             "evidence_provenance_checked":bool(report),"explicit_license_verified":licensed,"evidence_report":report,
+            "evidence_outcomes":[{"doi":r["doi"],"status":r["status"],"reason":r.get("reason"),
+                                  "http_status":r.get("http_status"),"error_type":r.get("error_type")}
+                                 for r in report["records"]] if report else [],
             "acquisition_target":TARGET,"acquisition_target_met":metrics["acquisition"]["recall"]>=TARGET,
             "technical_evidence_gate":bool(evidence_count and licensed),"scientific_acceptance":False,
             "execution_complete":m["acquisition"]["execution_complete"]}

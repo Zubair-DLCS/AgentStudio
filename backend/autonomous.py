@@ -4,13 +4,96 @@ from backend.research import discover,event,normalize_doi
 from backend.evidence import extract_pdf
 from backend.synthesis import synthesize
 import re
+from datetime import date
+from io import BytesIO
+from urllib.parse import urlsplit
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 LICENSE=re.compile(r"https?://creativecommons\.org/(?:licenses/by/4\.0|publicdomain/zero/1\.0)/?",re.I)
 
 def permissive_license(value):
     return value.replace("http://","https://").rstrip("/")+"/" if isinstance(value,str) and LICENSE.fullmatch(value) else None
 
-def retrieve(paper, objective, client, max_passages=8, *, require_license=False):
+# Only publisher-controlled origins; no redirects, URL supplied by Crossref's
+# exact DOI record, explicit current version-of-record license required.
+PUBLISHER_PDF_HOSTS=frozenset(("iopscience.iop.org","link.springer.com","www.nature.com",
+    "www.mdpi.com","www.frontiersin.org","journals.plos.org","dl.acm.org",
+    "ieeexplore.ieee.org","onlinelibrary.wiley.com","www.sciencedirect.com",
+    "academic.oup.com","www.tandfonline.com","www.cambridge.org","www.bmj.com"))
+
+def publisher_pdf_url(value):
+    if not isinstance(value,str) or len(value)>2000:return False
+    try:
+        u=urlsplit(value)
+        return (u.scheme=="https" and u.hostname in PUBLISHER_PDF_HOSTS and
+                not u.username and not u.password and u.port in (None,443) and
+                not u.fragment and bool(u.path) and not any(ord(x)<32 for x in value))
+    except ValueError:return False
+
+def publisher_access(item,today=None):
+    """Return only current VOR license and declared VOR PDF links.
+    Unknown or conflicting current rights never become permission.
+    """
+    today=today or date.today()
+    current=[]
+    for l in item.get("license") or []:
+        if not isinstance(l,dict) or l.get("content-version")!="vor":continue
+        try:
+            parts=l["start"]["date-parts"][0]
+            start=date(*parts)
+        except (KeyError,TypeError,ValueError,IndexError):
+            return {}
+        if start<=today:current.append((start,l.get("URL")))
+    if not current:return {}
+    last=max(x[0] for x in current)
+    rights={permissive_license(v) for d,v in current if d==last}
+    if len(rights)!=1 or None in rights:return {}
+    links=list(dict.fromkeys(l["URL"] for l in item.get("link") or [] if isinstance(l,dict)
+            and l.get("content-version")=="vor" and l.get("content-type","").lower()=="application/pdf"
+            and publisher_pdf_url(l.get("URL"))))[:5]
+    if not links:return {}
+    return {"publisher_vor_license":rights.pop(),"publisher_pdf_links":links}
+
+def verified_pdf_identity(data,paper):
+    """Verify exact DOI and normalized title in first-page text, not references."""
+    if not data.startswith(b"%PDF-"):return False
+    reader=PdfReader(BytesIO(data))
+    if reader.is_encrypted or not 1<=len(reader.pages)<=200:return False
+    first=(reader.pages[0].extract_text() or "")[:6000]
+    # Restrict to front-page title/header; never infer identity from a link.
+    compact=first.casefold()
+    doi=paper["doi"].casefold()
+    doi_found=re.search(r"(?<![0-9])"+re.escape(doi)+r"(?![a-z0-9._()/;:+-])",compact)
+    def normalized(s):return "".join(re.findall(r"[^\W_]+",s.casefold()))
+    title=normalized(paper["title"])
+    return bool(doi_found and len(title)>=12 and title in normalized(first))
+
+def retrieve_publisher(paper,objective,client,max_passages):
+    license_url=permissive_license(paper.get("publisher_vor_license"))
+    if not license_url:return None
+    for url in paper.get("publisher_pdf_links",[])[:5]:
+        if not publisher_pdf_url(url):continue
+        try:
+            with client.stream("GET",url,follow_redirects=False) as response:
+                response.raise_for_status()
+                data=bytearray()
+                for chunk in response.iter_bytes():
+                    if len(data)+len(chunk)>15_000_000:raise ValueError("PDF too large")
+                    data.extend(chunk)
+            raw=bytes(data)
+            if not verified_pdf_identity(raw,paper):continue
+            doc=extract_pdf(raw,objective)
+            for p in doc["passages"]:p["locator"]="PDF page "+str(p["page"])
+            return {**doc,"source_url":url,"name":paper["title"][:300],"doi":paper["doi"],
+                    "source":paper,"format":"Publisher VOR PDF","license_url":license_url,
+                    "passages":doc["passages"][:max_passages]}
+        except (httpx.HTTPError,PdfReadError,ValueError,TypeError,KeyError):
+            continue
+    return None
+
+
+def retrieve_pmc_or_arxiv(paper, objective, client, max_passages=8, *, require_license=False):
     doi=paper["doi"]
     match=re.fullmatch(r"10\.48550/arxiv\.([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?)",doi,re.I)
     if match:
@@ -70,6 +153,14 @@ def retrieve(paper, objective, client, max_passages=8, *, require_license=False)
         passages.sort(key=lambda p:p["keyword_matches"],reverse=True)
         return {"source_url":"https://www.ebi.ac.uk/europepmc/webservices/rest/"+pmc+"/fullTextXML","name":paper["title"][:300],"doi":doi,"sha256":hashlib.sha256(data).hexdigest(),"passages":passages[:max_passages],"source":paper,"format":"Europe PMC XML",**({"license_url":license_url} if require_license else {})}
     return None
+
+def retrieve(paper, objective, client, max_passages=8, *, require_license=False):
+    if require_license and paper.get("publisher_pdf_links"):
+        # Try explicit publisher route first; fall back to exact PMC XML if unavailable.
+        doc=retrieve_publisher(paper,objective,client,max_passages)
+        if doc and doc["passages"]:return doc
+    return retrieve_pmc_or_arxiv(paper,objective,client,max_passages,require_license=require_license)
+
 
 def balanced_evidence(evidence, limit=40):
     groups={}

@@ -150,3 +150,25 @@ def test_public_cross_domain_index_adapters(monkeypatch,tmp_path):
     assert fn(x["results"][0])==("Climate adaptation","Climate adaptation evidence","10.1234/a",None)
     x["results"][0]["pids"].append({"scheme":"doi","value":"10.1234/b"})
     assert fn(x["results"][0])[2]==""
+
+
+def test_openalex_rate_limit_circuit_preserves_failure_and_other_sources(monkeypatch,tmp_path):
+    import httpx
+    monkeypatch.setenv("AGENTSTUDIO_DB",str(tmp_path/"db.sqlite"))
+    class Limited:
+        calls=0
+        def get(self,url,**kwargs):
+            self.calls+=1
+            return httpx.Response(429,headers={"Retry-After":"90"},request=httpx.Request("GET",url))
+    class Available:
+        def get(self,url,**kwargs):
+            return httpx.Response(200,request=httpx.Request("GET",url),json={"message":{"items":[{"DOI":"10.1234/a","title":["alpha"]}],"total-results":1}})
+    provider=Limited()
+    token,m=collect([{"provider":p,"query":"alpha study","years":[2000,2024],"pages":2}
+                     for p in ["OpenAlex","Crossref","OpenAlex"]],"alpha study",
+                    {"OpenAlex":provider,"Crossref":Available()})
+    assert provider.calls==1 and m["unique_records"]==1
+    assert not m["acquisition"]["execution_complete"]
+    assert m["acquisition"]["ledger"][0]["http_status"]==429
+    assert m["acquisition"]["ledger"][0]["rate_limit_headers"]["Retry-After"]==90
+    assert m["acquisition"]["ledger"][-1]["stop"]=="provider_circuit_open"

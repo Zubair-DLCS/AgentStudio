@@ -23,6 +23,7 @@ from benchmarks.published_review_discovery import DATASET_COMMIT
 
 SOURCE = "https://zenodo.org/records/4452046"
 ARCHIVE_MD5 = "a043e2788d6867879d3d874fe686482f"
+ARCHIVE_SHA256 = "a3c930dae5559b9f18e41eb81f236826d1bc1da3b402283b6c042b7762511ba7"
 EXPECTED_ROWS = 6684
 REVIEW = "Viguie_2020"
 # Identify bibliographic columns only, never screening decisions or outcomes.
@@ -90,7 +91,8 @@ def extract_archive(data, expected_rows=EXPECTED_ROWS, expected_md5=ARCHIVE_MD5)
         "fields": fields, "rows": len(rows)}
 
 
-def evaluate(archive, labels_data):
+def evaluate(archive, labels_data, evidence=False):
+    require(sha(archive)==ARCHIVE_SHA256,"Original archive SHA256 mismatch")
     csv_bytes, origin = extract_archive(archive)
     token, manifest = c.create(csv_bytes, "csv", SOURCE, COHORT[REVIEW]["question"])
     try:
@@ -109,12 +111,24 @@ def evaluate(archive, labels_data):
                     "unknown_doi": len(ids - set(labels))}
         metrics = {"imported_corpus": metric(rank), "rank_top100": metric(rank[:100]), "rank_top500": metric(rank[:500])}
         # Import coverage is not a global live retrieval metric.
-        return {"scope": "Original author-supplied candidate corpus; historical conditional screening only",
+        result = {"scope": "Original author-supplied candidate corpus; historical conditional screening only",
                 "review": REVIEW, "original_source": origin, "label_dataset_commit": DATASET_COMMIT,
                 "label_sha256": sha(labels_data), "label_counts": counts,
                 "corpus_manifest": verified, "metrics": metrics,
                 "import_coverage_target": .95, "import_coverage_target_met": metrics["imported_corpus"]["recall"] >= .95,
                 "live_discovery_tested": False, "pdf_rights_verified": False, "scientific_acceptance": False}
+        if evidence:
+            from benchmarks.corpus_end_to_end import screen_and_extract
+            reviewed,selected,report,n,retrieved,licensed=screen_and_extract(
+                token,docs,rank,labels,question,COHORT[REVIEW])
+            result.update(evidence_selection_policy="First 100 ranked records, up to 20 published positive decisions; retrospective",
+                          evidence_selected=len(selected),evidence_retrieved=retrieved,
+                          evidence_passages=n,pdf_rights_verified=licensed,
+                          evidence_provenance_checked=bool(report),technical_evidence_gate=bool(n and licensed),
+                          evidence_outcomes=[{"doi":r["doi"],"status":r["status"],"reason":r.get("reason"),
+                                             "error_type":r.get("error_type"),"http_status":r.get("http_status")}
+                                            for r in report["records"]] if report else [],evidence_report=report)
+        return result
     finally:
         c.delete(token)
 
@@ -124,15 +138,16 @@ def main():
     p.add_argument("--archive", type=Path, required=True)
     p.add_argument("--labels", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--evidence", action="store_true")
     args = p.parse_args()
     require(not args.output.exists(), "Do not overwrite results")
     with tempfile.TemporaryDirectory() as td:
         os.environ["AGENTSTUDIO_DB"] = str(Path(td) / "corpus.sqlite")
-        result = evaluate(args.archive.read_bytes(), args.labels.read_bytes())
+        result = evaluate(args.archive.read_bytes(), args.labels.read_bytes(), args.evidence)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2))
-    print(json.dumps({k: v for k, v in result.items() if k != "corpus_manifest"} |
+    print(json.dumps({k: v for k, v in result.items() if k not in ("corpus_manifest","evidence_report")} |
                      {"candidate_counts": {k: result["corpus_manifest"][k] for k in ("records_imported", "unique_records", "missing_abstract", "missing_doi")}}, ensure_ascii=False), flush=True)
-    if not result["import_coverage_target_met"]:
+    if not result["import_coverage_target_met"] or (args.evidence and not result["technical_evidence_gate"]):
         raise SystemExit(1)
 
 
