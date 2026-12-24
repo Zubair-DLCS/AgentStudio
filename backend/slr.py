@@ -231,6 +231,15 @@ def collected_evidence(doc, paper, limit):
                 and {"cc-by":CC_BY,"cc0":CC0}.get(proof.get("license"))==doc.get("license_url")
                 and isinstance(proof.get("metadata_response_sha256"),str)
                 and HASH.fullmatch(proof["metadata_response_sha256"]), "Repository provenance mismatch")
+    elif doc.get("format")=="National library VOR PDF":
+        from backend.national_library_access import archive_url,LICENSE
+        proof=doc.get("location_proof",{})
+        require(archive_url(doc["source_url"]) and proof.get("provider")=="German National Library"
+                and proof.get("doi")==paper["doi"] and proof.get("url")==doc["source_url"]
+                and proof.get("version")=="publishedVersion" and proof.get("license")=="cc-by"
+                and doc.get("license_url")==LICENSE==permissive_license(paper.get("publisher_vor_license"))
+                and isinstance(proof.get("metadata_response_sha256"),str)
+                and HASH.fullmatch(proof["metadata_response_sha256"]), "National library provenance mismatch")
     elif doc.get("format")=="NCBI BioC XML":
         require(u.hostname=="www.ncbi.nlm.nih.gov" and not u.query and
                 re.fullmatch(r"/research/bionlp/RESTful/pmcoa.cgi/BioC_xml/PMC[0-9]+/unicode",u.path)

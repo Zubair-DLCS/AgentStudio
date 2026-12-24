@@ -180,6 +180,11 @@ def retrieve(paper, objective, client, max_passages=8, *, require_license=False)
     except (httpx.HTTPError,PdfReadError,ValueError):
         if not require_license:raise
     if require_license and paper.get("metadata_response_sha256"):
+        from backend.national_library_access import retrieve_library
+        try:
+            doc=retrieve_library(paper,objective,client,max_passages)
+            if doc:return doc
+        except (httpx.HTTPError,ValueError,TypeError,KeyError):pass
         from backend.licensed_locations import retrieve_locations
         try:return retrieve_locations(paper,objective,client,max_passages)
         except (httpx.HTTPError,ValueError,TypeError,KeyError):return None

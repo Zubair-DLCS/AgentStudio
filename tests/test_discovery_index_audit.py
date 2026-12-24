@@ -74,3 +74,28 @@ def test_documentary_reconciliation_does_not_change_raw_denominator():
     assert r["counts"]["documented_canonical_verified"]==1
     assert r["documented_reconciliation"][0]["candidate"]==spec["candidate"]
     assert not r["execution_complete"]
+
+def test_resolver_distinguishes_genuine_not_found_from_gateway():
+    import httpx
+    from benchmarks.discovery_index_audit import alternate_registry
+    class Resolver:
+        def __init__(self,body):self.body=body
+        def get(self,url,**kwargs):
+            assert url=="https://doi.org/"+B and kwargs["follow_redirects"] is False
+            return httpx.Response(404,text=self.body,request=httpx.Request("GET",url))
+    assert alternate_registry(B,{"DOI resolver":Resolver("DOI Not Found: "+B)})[0]["status"]=="resolver_confirmed_not_found"
+    assert alternate_registry(B,{"DOI resolver":Resolver("Gateway 404")})[0]["status"]=="unavailable"
+
+def test_environmental_chapter_reconciliation_preserves_original_identity():
+    from benchmarks.doi_corrections import reconcile_documented,RECONCILIATION
+    original="10.1007/978-3-642-39103-3-5"
+    spec=RECONCILIATION[original]
+    class Chapter:
+        def get(self,url,**kwargs):
+            assert url.endswith(spec["candidate"])
+            data=crossref(spec["candidate"],spec["title"])
+            data["published"]={"date-parts":[[2014]]}
+            return response({"message":data},url)
+    r=reconcile_documented(original,Chapter())
+    assert r["original"]==original and r["candidate"]==spec["candidate"]
+    assert r["status"]=="documented_canonical_verified" and not r["explicit_vor_license_supported"]

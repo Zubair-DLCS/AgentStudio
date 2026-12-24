@@ -20,3 +20,21 @@ RECONCILIATION={
     "year":2014,"sources":["https://link.springer.com/chapter/10.1007/978-3-642-39103-3_5"],
     "explanation":"Publisher chapter page identifies underscore, not hyphen. Mapping requires independent registry title/year check."}
 }
+
+def reconcile_documented(doi,client):
+    """Diagnostic of a known transcription defect; no labels or fetch seeds change."""
+    from backend.slr import exact_metadata, norm, require, failure, permissive_license
+    correction=RECONCILIATION.get(doi)
+    if not correction:return None
+    result={"original":doi,**correction,"status":"documented_registry_unresolved"}
+    if correction["candidate"]:
+        try:
+            paper=exact_metadata(correction["candidate"],client)
+            require(paper["doi"]==correction["candidate"] and
+                    norm(paper["title"])==norm(correction["title"]) and
+                    paper["year"]==correction["year"],"Canonical title/year mismatch")
+            result.update(status="documented_canonical_verified",
+                          registry_sha256=paper["metadata_response_sha256"],
+                          explicit_vor_license_supported=bool(permissive_license(paper.get("publisher_vor_license"))))
+        except Exception as exc:result.update(failure(exc))
+    return result

@@ -121,6 +121,18 @@ def evaluate(archive, labels_data, evidence=False):
             from benchmarks.corpus_end_to_end import screen_and_extract
             reviewed,selected,report,n,retrieved,licensed=screen_and_extract(
                 token,docs,rank,labels,question,COHORT[REVIEW])
+            # Diagnose the original identifier without changing gold labels,
+            # the selected evidence cohort, its denominator or its gate.
+            from benchmarks.doi_corrections import reconcile_documented,RECONCILIATION
+            from backend.slr import PacedClient
+            import httpx
+            reconciliation=[]
+            if report:
+                unresolved=[r["doi"] for r in report["records"] if r.get("http_status")==404 and r["doi"] in RECONCILIATION]
+                if unresolved:
+                    with httpx.Client(timeout=20,follow_redirects=False,headers={"User-Agent":"AgentStudioResearch/2.0"}) as client:
+                        reconciliation=[reconcile_documented(d,PacedClient(client)) for d in unresolved]
+            result["documented_doi_reconciliation"]=reconciliation
             result.update(evidence_selection_policy="First 500 ranked records, up to 20 published positive decisions; retrospective",
                           evidence_selected=len(selected),evidence_retrieved=retrieved,
                           evidence_passages=n,pdf_rights_verified=licensed,

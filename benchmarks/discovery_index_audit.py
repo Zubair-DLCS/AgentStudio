@@ -68,6 +68,18 @@ def alternate_registry(doi, clients):
                 log.update(status="agency_identified",agency=item["agency"]["id"])
         except Exception as exc:log.update(**failure(exc))
         out.append(log)
+    if "DOI resolver" in clients:
+        log={"provider":"DOI resolver","status":"unavailable"}
+        try:
+            r=clients["DOI resolver"].get("https://doi.org/"+quote(doi,safe="/"),follow_redirects=False)
+            log.update(http_status=r.status_code,response_sha256=sha(r.content))
+            # A gateway 404 is not proof of non-registration.
+            if r.status_code==404 and "doi not found" in r.text.casefold() and doi.casefold() in r.text.casefold():
+                log["status"]="resolver_confirmed_not_found"
+            elif r.status_code in (301,302,303,307,308) and r.headers.get("location"):
+                log.update(status="resolver_redirect_available",location_sha256=sha(r.headers["location"]))
+        except Exception as exc:log.update(**failure(exc))
+        out.append(log)
     return out
 
 
@@ -135,6 +147,8 @@ def audit(review, labels, clients, notify=lambda *_:None):
             "title_or_abstract_all_blocks":sum(r["title_abstract_block_count"]==block_n for r in indexed),
             "title_or_abstract_any_block":sum(r["title_abstract_block_count"]>=1 for r in indexed)}
     reconciled=[r["documented_reconciliation"] for r in rows if "documented_reconciliation" in r]
+    counts["resolver_confirmed_not_found"]=sum(any(a["status"]=="resolver_confirmed_not_found"
+        for a in r.get("alternate_registry",[])) for r in rows)
     counts["documented_canonical_verified"]=sum(r["status"]=="documented_canonical_verified" for r in reconciled)
     counts["documented_but_registry_unresolved"]=sum(r["status"]!="documented_canonical_verified" for r in reconciled)
     summary={pname:dict(Counter(r["status"] for r in probes if r["provider"]==pname))
@@ -153,7 +167,7 @@ def main():
     args=p.parse_args();require(not args.output.exists(),"Do not overwrite")
     data=args.labels.read_bytes();counts,labels,conflicts=checked_labels(data,args.review)
     with httpx.Client(timeout=20,follow_redirects=False,headers={"User-Agent":"AgentStudioResearch/0.9.1-audit"}) as c:
-        clients={k:PacedClient(c,min_interval=2,max_cooldown=60) for k in ("Crossref","DBLP","DataCite")}
+        clients={k:PacedClient(c,min_interval=2,max_cooldown=60) for k in ("Crossref","DBLP","DataCite","DOI resolver")}
         clients["Crossref agency"]=clients["Crossref"]
         result=audit(args.review,labels,clients,lambda stage,msg:print(stage,msg,flush=True))
     result.update(dataset_commit=DATASET_COMMIT,label_sha256=sha(data),label_counts=counts,
