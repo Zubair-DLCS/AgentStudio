@@ -115,3 +115,39 @@ test('durable systematic review reconnects after refresh and deletes session', a
  await expect(page.getByText(/Saved review session/)).toHaveCount(0);
  expect(deleted).toBe(true);
 });
+
+test('Academic Pro analyses two real uploaded text files with evidence locators', async ({page}) => {
+ await page.goto('http://127.0.0.1:8000');
+ await page.getByRole('button',{name:'Academic Pro',exact:true}).click();
+ await page.getByLabel('Upload papers').setInputFiles([
+   {name:'report1.txt',mimeType:'text/plain',buffer:Buffer.from('Results\nThe results achieved 97.5 percent accuracy on a held-out dataset.')},
+   {name:'report2.txt',mimeType:'text/plain',buffer:Buffer.from('Limitations\nA limitation is the absence of independent external validation.')}
+ ]);
+ await page.getByRole('button',{name:'Analyse documents'}).click();
+ await expect(page.getByText('2 unique documents')).toBeVisible();
+ await expect(page.getByText('The results achieved 97.5 percent accuracy on a held-out dataset.',{exact:true}).first()).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Evidence coverage matrix'})).toBeVisible();
+ const download=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export evidence JSON'}).click();
+ expect((await download).suggestedFilename()).toBe('AgentStudio_evidence.json');
+});
+
+test('Academic Pro search requires consent and reports model fallback and failures', async ({page}) => {
+ await page.route('**/api/academic/discover', async route=>{
+   expect(route.request().postDataJSON()).toMatchObject({topic:'RF detection',allow_external:true,semantic:true});
+   await route.fulfill({json:{papers:[{doi:'10.1234/example',title:'Fixture RF detection',authors:['A. Researcher'],year:2024,source:'Crossref',url:'https://doi.org/10.1234/example',lexical_overlap:.5,semantic_similarity:null,origins:[{provider:'Crossref'}]}],searches:[{provider:'Europe PMC',status:'failed',http_status:429}],verification_failures:[],candidate_count:1,ranking_mode:'lexical_fallback',execution_complete:false,notice:'Bounded fixture search'}});
+ });
+ await page.goto('http://127.0.0.1:8000');
+ await page.getByRole('button',{name:'Academic Pro',exact:true}).click();
+ await page.getByRole('tab',{name:'Literature Explorer'}).click();
+ await page.getByLabel('Research topic',{exact:true}).fill('RF detection');
+ const search=page.getByRole('button',{name:'Search literature'});
+ await expect(search).toBeDisabled();
+ await page.getByLabel(/Use local Hugging Face/).check();
+ await page.getByLabel(/I authorize sending this topic/).check();
+ await search.click();
+ await expect(page.getByRole('link',{name:'Fixture RF detection'})).toBeVisible();
+ await expect(page.getByText('Semantic model unavailable; lexical ranking used instead.')).toBeVisible();
+ await expect(page.getByText('Partial execution',{exact:true})).toBeVisible();
+ await expect(page.getByText('Europe PMC · failed · 0 returned · HTTP 429')).toBeVisible();
+});

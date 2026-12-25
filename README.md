@@ -226,3 +226,7 @@ opt-in federated metadata search, scientific evaluation, installation and
 release checklist. These capabilities do not establish autonomous systematic
 review readiness; prior retrieval recall has been low. All existing licensing,
 provenance and human-review requirements remain in force.
+
+## Academic Pro (experimental)
+
+The **Academic Pro** tab provides local single/multi-paper evidence extraction and consent-gated scholarly discovery with optional pinned Hugging Face CPU semantic ranking. See [setup, safeguards and known limits](docs/academic-pro.md). Existing systematic-review scientific gates remain unchanged.
