@@ -151,3 +151,17 @@ test('Academic Pro search requires consent and reports model fallback and failur
  await expect(page.getByText('Partial execution',{exact:true})).toBeVisible();
  await expect(page.getByText('Europe PMC · failed · 0 returned · HTTP 429')).toBeVisible();
 });
+
+test('Academic Pro audited draft requires explicit consent and retains original evidence if model unavailable', async ({page}) => {
+ await page.goto('http://127.0.0.1:8000');
+ await page.getByRole('button',{name:'Academic Pro',exact:true}).click();
+ await page.getByLabel('Upload papers').setInputFiles({name:'study.txt',mimeType:'text/plain',buffer:Buffer.from('Results\nThe results achieved 97.5 percent accuracy on a held-out dataset.')});
+ await page.getByLabel(/Generate a model-audited/).check();
+ const analyse=page.getByRole('button',{name:'Analyse documents'});
+ await expect(analyse).toBeDisabled();
+ await page.getByLabel(/I authorize sending selected excerpts/).check();
+ await analyse.click();
+ await expect(page.getByRole('heading',{name:'Evidence-grounded draft'})).toBeVisible();
+ await expect(page.getByText(/provider unavailable/)).toBeVisible();
+ await expect(page.getByText('The results achieved 97.5 percent accuracy on a held-out dataset.',{exact:true}).first()).toBeVisible();
+});

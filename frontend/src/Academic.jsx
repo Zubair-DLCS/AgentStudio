@@ -9,14 +9,14 @@ async function request(path,payload){
 function encode(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve({name:file.name,content:String(reader.result).split(',')[1]});reader.onerror=()=>reject(new Error('Unable to read file'));reader.readAsDataURL(file);});}
 function download(data,name){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 export default function Academic(){
- const [tab,setTab]=useState('analyse'),[files,setFiles]=useState([]),[objective,setObjective]=useState(''),[topic,setTopic]=useState(''),[consent,setConsent]=useState(false),[semantic,setSemantic]=useState(false),[limit,setLimit]=useState(10),[busy,setBusy]=useState(false),[analysis,setAnalysis]=useState(null),[discovery,setDiscovery]=useState(null),[error,setError]=useState('');
+ const [tab,setTab]=useState('analyse'),[files,setFiles]=useState([]),[objective,setObjective]=useState(''),[topic,setTopic]=useState(''),[consent,setConsent]=useState(false),[semantic,setSemantic]=useState(false),[limit,setLimit]=useState(10),[busy,setBusy]=useState(false),[analysis,setAnalysis]=useState(null),[discovery,setDiscovery]=useState(null),[error,setError]=useState(''),[ocr,setOcr]=useState(false),[draft,setDraft]=useState(false),[modelConsent,setModelConsent]=useState(false);
  async function handle(e){
   e.preventDefault();setError('');setBusy(true);
   try{
    if(tab==='analyse'){
     setAnalysis(null);
     if(!files.length||files.length>5||files.some(f=>f.size>5000000||!f.size))throw new Error('Select 1–5 documents, each no larger than 5 MB.');
-    setAnalysis(await request('analyze',{files:await Promise.all(files.map(encode)),objective}));
+    setAnalysis(await request('analyze',{files:await Promise.all(files.map(encode)),objective,ocr,generate_synthesis:draft,allow_model_evidence:modelConsent}));
    }else{
     setDiscovery(null);
     setDiscovery(await request('discover',{topic,limit,semantic,allow_external:consent}));
@@ -34,11 +34,14 @@ export default function Academic(){
    <form className="academic-panel academic-input" onSubmit={handle}>
     {tab==='analyse'?<>
       <h3>Analyse your papers</h3>
-      <label className="academic-upload">Upload papers<input aria-label="Upload papers" type="file" accept=".pdf,.docx,.txt" multiple disabled={busy} onChange={e=>{setFiles(Array.from(e.target.files));setAnalysis(null)}}/><small>PDF, DOCX or TXT · Up to 5 files, 5 MB each</small></label>
+      <label className="academic-upload">Upload papers<input aria-label="Upload papers" type="file" accept=".pdf,.docx,.txt" multiple disabled={busy} onChange={e=>{setFiles(Array.from(e.target.files));setAnalysis(null);setModelConsent(false)}}/><small>PDF, DOCX or TXT · Up to 5 files, 5 MB each</small></label>
       {files.length>0&&<ul className="academic-files">{files.map((f,i)=><li key={i}>{f.name} <small>{Math.ceil(f.size/1024)} KB</small></li>)}</ul>}
-      <label>Analysis focus (optional)<textarea value={objective} maxLength={1000} disabled={busy} onChange={e=>setObjective(e.target.value)} placeholder="What would you like to focus on?"/></label>
-      <p className="academic-small">Local extractive analysis only. Your documents are not sent to an external model. Scanned PDFs may require OCR.</p>
-      <button type="submit" disabled={busy||!files.length}>{busy?'Analysing…':'Analyse documents'}</button>
+      <label>Analysis focus (optional)<textarea value={objective} maxLength={1000} disabled={busy} onChange={e=>{setObjective(e.target.value);setModelConsent(false)}} placeholder="What would you like to focus on?"/></label>
+      <label className="academic-check"><input type="checkbox" checked={ocr} disabled={busy} onChange={e=>setOcr(e.target.checked)}/> Attempt local English OCR on up to five empty PDF pages per file</label>
+      <label className="academic-check"><input type="checkbox" checked={draft} disabled={busy} onChange={e=>{setDraft(e.target.checked);setModelConsent(false)}}/> Generate a model-audited research summary or answer to the analysis focus</label>
+      {draft&&<label className="academic-check"><input type="checkbox" checked={modelConsent} disabled={busy} onChange={e=>setModelConsent(e.target.checked)}/> I authorize sending selected excerpts and my focus to the configured model provider (which may be external).</label>}
+      <p className="academic-small">Extraction is local by default. Optional synthesis sends only selected excerpts and the focus to the configured provider. OCR may contain recognition errors; OCR excerpts are not used for model synthesis.</p>
+      <button type="submit" disabled={busy||!files.length||(draft&&!modelConsent)}>{busy?'Analysing…':'Analyse documents'}</button>
     </>:<>
       <h3>Find relevant literature</h3>
       <label>Research topic<textarea value={topic} maxLength={500} disabled={busy} onChange={e=>{setTopic(e.target.value);setConsent(false)}} placeholder="Describe your research topic or question"/></label>
@@ -55,8 +58,12 @@ export default function Academic(){
     {tab==='analyse'&&analysis&&<>
      <div className="academic-result-heading"><h3>{analysis.unique_documents} unique document{analysis.unique_documents===1?'':'s'}</h3><button onClick={()=>download(analysis,'AgentStudio_evidence.json')}>Export evidence JSON</button></div>
      <p className="academic-notice">{analysis.notice}</p>
+     {analysis.synthesis&&<div className="academic-panel"><h3>Evidence-grounded draft</h3><p className="academic-small">{analysis.synthesis.status.replaceAll('_',' ')} · {analysis.synthesis.notice}</p>
+       {(analysis.synthesis.claims||[]).map((claim,i)=><article className="academic-claim" key={i}><strong>{claim.theme}</strong><p>{claim.claim}</p>{claim.citations.map(id=>{const src=analysis.synthesis.sources[id];return src&&<details key={id}><summary>{id} · {analysis.documents.find(d=>d.sha256===src.sha256)?.name||src.name} · {src.locator}</summary><blockquote><p>{src.passage}</p><small>Source hash {src.sha256.slice(0,12)}… · passage hash {src.passage_sha256.slice(0,12)}…</small></blockquote></details>})}</article>)}
+       {(analysis.synthesis.rejected||[]).length>0&&<p className="academic-small">{analysis.synthesis.rejected.length} draft claims were rejected by the audit.</p>}
+     </div>}
      {analysis.documents.map(d=><div className="academic-panel" key={d.sha256}><h3>{d.name}</h3><p className="academic-small">{d.status.replaceAll('_',' ')} · {d.units??0} extraction units · {d.empty_units??0} empty · {d.quarantined_passages??0} suspicious excerpts withheld</p>
-      {d.notice&&<p>{d.notice}</p>}
+      {d.notice&&<p>{d.notice}</p>}{d.ocr_status&&d.ocr_status!=='not_requested'&&<p className="academic-small">OCR: {d.ocr_status.replaceAll('_',' ')} · {d.ocr_pages} pages recovered; verify against the original PDF.</p>}
       {Object.entries(d.categories).map(([category,items])=><div className="academic-category" key={category}><h4>{category}</h4>{!items.length?<p className="academic-small">No candidate excerpt identified.</p>:items.map((item,i)=><blockquote key={i}><p>{item.excerpt}</p><small>{item.locator} · {item.section} · excerpt hash {item.passage_sha256.slice(0,12)}…</small></blockquote>)}</div>)}
       <details><summary>Document SHA-256</summary><code>{d.sha256}</code></details></div>)}
      {analysis.unique_documents>1&&<div className="academic-panel"><h3>Evidence coverage matrix</h3><p className="academic-small">Counts are extracted candidate passages, not measurements of study quality or agreement.</p><div className="academic-table"><table><thead><tr><th>Category</th>{analysis.documents.map(d=><th key={d.sha256}>{d.name}</th>)}</tr></thead><tbody>{Object.entries(analysis.matrix).map(([k,v])=><tr key={k}><th>{k}</th>{v.map(x=><td key={x.sha256}>{x.evidence_count}</td>)}</tr>)}</tbody></table></div></div>}

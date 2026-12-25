@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from backend.academic_analysis import analyze_collection, decode_file
 from backend.academic_discovery import search
+from backend.academic_synthesis import add_synthesis
 
 router = APIRouter(prefix="/academic", tags=["Academic Pro"])
 
@@ -14,6 +15,9 @@ class Upload(BaseModel):
 class Analyze(BaseModel):
     files: list[Upload] = Field(min_length=1,max_length=5)
     objective: str = Field(default="",max_length=1000)
+    ocr: bool = False
+    generate_synthesis: bool = False
+    allow_model_evidence: bool = False
 
 class Discover(BaseModel):
     topic: str = Field(min_length=3,max_length=500)
@@ -33,7 +37,13 @@ async def analyze(request: Request):
         files=[(f.name,decode_file(f.content)) for f in payload.files]
     except (ValidationError,ValueError):
         raise HTTPException(400,"Supply up to five valid PDF, DOCX or TXT documents of at most 5 MB each")
-    return await run_in_threadpool(analyze_collection,files,payload.objective)
+    if payload.generate_synthesis and not payload.allow_model_evidence:
+        raise HTTPException(400,"Explicit consent to send selected passages and objective to the configured model is required")
+    report = await run_in_threadpool(analyze_collection,files,payload.objective,payload.ocr)
+    if payload.generate_synthesis:
+        report["synthesis"] = await run_in_threadpool(add_synthesis,report,payload.objective)
+        report["notice"] = "Candidate author excerpts; not independently validated. Selected passages and objective may have been sent to the configured model with your consent. See synthesis status."
+    return report
 
 @router.post("/discover")
 def discover(request: Discover):

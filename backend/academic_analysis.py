@@ -68,8 +68,19 @@ def extract(name, data):
         raise ValueError("Extracted document exceeds the processing limit")
     return units
 
-def analyze_document(name, data, objective=""):
+def analyze_document(name, data, objective="", ocr=False):
     units = extract(name, data)
+    ocr_status = "not_requested"
+    recovered = {}
+    if ocr and name.lower().endswith(".pdf"):
+        from backend.academic_ocr import recover_pages
+        pages = [i for i,(_,raw) in enumerate(units,1) if not raw.strip()]
+        if pages:
+            recovered, ocr_status = recover_pages(data,pages)
+            units = [(loc+" (OCR; verify against page)",recovered[i]) if i in recovered else (loc,raw)
+                     for i,(loc,raw) in enumerate(units,1)]
+        else:
+            ocr_status = "no_empty_pages"
     source = digest(data)
     pool = {key: [] for key in CATEGORIES}
     section = "Unsectioned"
@@ -81,30 +92,36 @@ def analyze_document(name, data, objective=""):
         if not raw.strip():
             blank += 1
             continue
-        # Match offsets against precisely this normalized extraction, not PDF bytes.
-        for block in re.finditer(r"[^\n]+", raw):
-            line = block.group()
-            heading = re.sub(r"^\d+(?:\.\d+)*[. ]+|[:.]$", "", line.strip().lower())
+        # Split on recognized headings, not line wrapping. Match offsets to
+        # exact extracted text; never join across pages or through headings.
+        blocks = []
+        cursor = 0
+        for line in re.finditer(r"[^\n]+", raw):
+            heading = re.sub(r"^\d+(?:\.\d+)*[. ]+|[:.]$", "", line.group().strip().lower())
             if heading in HEADINGS:
+                blocks.append((cursor,line.start(),section))
                 section = HEADINGS[heading]
+                cursor = line.end()
+        blocks.append((cursor,len(raw),section))
+        for begin,end,current_section in blocks:
+            if current_section == "References":
                 continue
-            if section == "References":
-                continue
-            for match in re.finditer(r".+?(?:[.!?](?=\s|$)|$)", line):
+            for match in re.finditer(r".+?(?:[.!?](?=\s|$)|$)", raw[begin:end], re.S):
                 value = match.group().strip()
                 if len(value) < 30 or len(value) > 1600:
                     continue
-                if INJECTION.search(value):
+                from backend.synthesis import DIRECTIVE
+                if INJECTION.search(value) or DIRECTIVE.match(value):
                     quarantine += 1
                     continue
-                start = block.start() + match.start() + len(match.group()) - len(match.group().lstrip())
+                start = begin + match.start() + len(match.group()) - len(match.group().lstrip())
                 for category, pattern in CATEGORIES.items():
                     hits = len(re.findall(pattern, value, re.I))
-                    if not hits and section != category:
+                    if not hits and current_section != category:
                         continue
                     overlap = len(query.intersection(re.findall(r"\b\w{3,}\b", value.lower())))
-                    score = hits + 3 * (section == category) + overlap
-                    item = {"locator": location, "section": section, "excerpt": value,
+                    score = hits + 3 * (current_section == category) + overlap
+                    item = {"locator": location, "section": current_section, "excerpt": value,
                             "offset": start, "passage_sha256": digest(value), "source_sha256": source}
                     pool[category].append((score, item))
     categories = {}
@@ -114,17 +131,17 @@ def analyze_document(name, data, objective=""):
             unique.setdefault(item["passage_sha256"], item)
         categories[category] = list(unique.values())[:5]
     return {"name": name, "sha256": source, "units": len(units), "empty_units": blank,
-            "quarantined_passages": quarantine, "categories": categories,
+            "quarantined_passages": quarantine, "categories": categories, "ocr_status":ocr_status, "ocr_pages":len(recovered),
             "status": "candidate_excerpts" if any(categories.values()) else "insufficient_extractable_evidence"}
 
-def analyze_collection(files, objective=""):
+def analyze_collection(files, objective="", ocr=False):
     results, seen = [], set()
     for name, data in files:
         if digest(data) in seen:
             continue
         seen.add(digest(data))
         try:
-            results.append(analyze_document(name, data, objective))
+            results.append(analyze_document(name, data, objective, ocr))
         except Exception:
             results.append({"name": name, "sha256": digest(data), "status": "unreadable_or_unsupported",
                             "categories": {}, "notice": "Unable to safely extract this document."})
@@ -133,4 +150,4 @@ def analyze_collection(files, objective=""):
                                    "evidence_count": len(d["categories"].get(category, []))}
                                   for d in results] for category in CATEGORIES},
             "mode": "local_extractive",
-            "notice": "Candidate author excerpts selected by section and lexical signals; not independently validated findings or a cross-paper consensus. Missing excerpts do not prove absence. Scanned pages require OCR; document content is never sent to a model."}
+            "notice": "Candidate author excerpts selected by section and lexical signals; not independently validated findings or a cross-paper consensus. Missing excerpts do not prove absence. OCR, when enabled, may misread text; verify OCR passages against the original page. Extractive mode sends no document content to a model."}

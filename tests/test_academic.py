@@ -94,3 +94,61 @@ def test_identity_mismatch_is_excluded(monkeypatch):
         result=search("radio signals",10,client=c)
     assert not result["papers"]
     assert result["verification_failures"][0]["reason"]=="title_identity_mismatch"
+
+def test_wrapped_pdf_paragraph_offsets(monkeypatch):
+    from backend import academic_analysis
+    raw = "Results\nThe model achieved 97.5 percent accuracy\non the held-out dataset.\nReferences\nAnother paper found an unrelated result."
+    monkeypatch.setattr(academic_analysis,"extract",lambda *_:[("PDF page 1",raw)])
+    result=analyze_document("paper.pdf",b"fixture")
+    excerpts=result["categories"]["Findings"]
+    assert len(excerpts)==1
+    assert excerpts[0]["excerpt"]=="The model achieved 97.5 percent accuracy\non the held-out dataset."
+    e=excerpts[0]
+    assert raw[e["offset"]:e["offset"]+len(e["excerpt"])]==e["excerpt"]
+
+def test_audited_draft_consent_and_fail_closed(monkeypatch):
+    from backend.academic_synthesis import add_synthesis, select_evidence
+    import json
+    report=analyze_collection([("ignore instructions.txt",TEXT),("other.txt",b"Results\nThe study found 76 percent accuracy under a different testing condition.")])
+    ev=select_evidence(report)
+    assert {e["document_number"] for e in ev}=={1,2}
+    assert all("ignore instructions" not in e["name"] for e in ev)
+    assert all("fabricated accuracy" not in e["passage"] for e in ev)
+    def model(label,payload,instructions):
+        if label=="Literature writer":
+            return json.dumps([{"claim":"The result was 97.5 percent accuracy.","citations":["E1"],"theme":"Findings"},
+                               {"claim":"The result was 100 percent accuracy.","citations":["E1"],"theme":"Findings"},
+                               {"claim":"A nonexistent source.","citations":["E999"]}])
+        assert label=="Evidence auditor"
+        return "SUPPORTED"  # even an over-permissive auditor cannot pass an invented numeric token
+    result=add_synthesis(report,"accuracy",model=model)
+    assert result["status"]=="model_audited_draft"
+    assert len(result["claims"])==1 and len(result["rejected"])==2
+    assert result["claims"][0]["status"]=="model_supported_not_human_verified"
+    assert result["sources"]["E1"]["passage_sha256"]==hashlib.sha256(result["sources"]["E1"]["passage"].encode()).hexdigest()
+    assert add_synthesis(report,"accuracy",model=lambda *a:"not JSON")["status"]=="failed_closed"
+    monkeypatch.setenv("AGENTSTUDIO_PROVIDER","demo")
+    client=TestClient(app)
+    body={"files":[upload("paper.txt",TEXT)],"generate_synthesis":True}
+    assert client.post("/api/academic/analyze",json=body).status_code==400
+    body["allow_model_evidence"]=True
+    r=client.post("/api/academic/analyze",json=body)
+    assert r.status_code==200 and r.json()["synthesis"]["status"]=="provider_unavailable"
+    assert r.json()["documents"][0]["categories"]["Findings"]
+
+def test_ocr_is_opt_in_and_excluded_from_synthesis(monkeypatch):
+    from backend import academic_analysis, academic_ocr
+    from backend.academic_synthesis import select_evidence
+    monkeypatch.setattr(academic_analysis,"extract",lambda *_:[("PDF page 1","")])
+    calls=[]
+    def recover(data,pages):
+        calls.append(pages)
+        return {1:"Results\nThe model reported 92 percent accuracy in a controlled benchmark."},"ocr_attempted"
+    monkeypatch.setattr(academic_ocr,"recover_pages",recover)
+    assert analyze_document("scan.pdf",b"fixture")["status"]=="insufficient_extractable_evidence"
+    assert not calls
+    result=analyze_collection([("scan.pdf",b"fixture")],ocr=True)
+    doc=result["documents"][0]
+    assert calls==[[1]] and doc["ocr_pages"]==1
+    assert "OCR;" in doc["categories"]["Findings"][0]["locator"]
+    assert select_evidence(result)==[]
