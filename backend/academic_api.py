@@ -24,6 +24,8 @@ class Discover(BaseModel):
     limit: int = Field(default=10,ge=1,le=25)
     semantic: bool = False
     allow_external: bool = False
+    year_from: int | None = Field(default=None,ge=1800,le=2100)
+    year_to: int | None = Field(default=None,ge=1800,le=2100)
 
 @router.post("/analyze")
 async def analyze(request: Request):
@@ -46,9 +48,20 @@ async def analyze(request: Request):
     return report
 
 @router.post("/discover")
-def discover(request: Discover):
+async def discover(http_request: Request):
+    raw = bytearray()
+    async for chunk in http_request.stream():
+        if len(raw)+len(chunk)>16_384:
+            raise HTTPException(413,"Search request exceeds limit")
+        raw.extend(chunk)
+    try:
+        request=Discover.model_validate_json(raw)
+    except ValidationError:
+        raise HTTPException(400,"Invalid search parameters")
     if not request.allow_external:
         raise HTTPException(400,"Explicit permission to send the topic to academic providers is required")
     if not request.topic.strip() or len(request.topic.strip()) < 3:
         raise HTTPException(400,"Enter a research topic")
-    return search(request.topic,request.limit,request.semantic)
+    if request.year_from and request.year_to and request.year_from > request.year_to:
+        raise HTTPException(400,"Start year must not exceed end year")
+    return await run_in_threadpool(search,request.topic,request.limit,request.semantic,year_from=request.year_from,year_to=request.year_to)

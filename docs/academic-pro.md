@@ -38,3 +38,27 @@ Use the existing Docker Compose instructions for the lexical/extractive defaults
 For academic-grade scientific validation, use independently annotated cross-domain and multilingual paper-analysis and retrieval datasets with frozen queries and holdouts. Measure evidence coverage, citation fidelity, extraction error, retrieval precision/recall and failure rates; conduct independent adjudication. The existing systemic scientific gate must remain separate and unchanged.
 
 The dedicated Academic Pro audited synthesis workflow uses synthetic two-document fixtures with a known numerical answer and a hostile document instruction. It records the runtime model digest and reports numerical fidelity to cited excerpts. It is a technical smoke, not a claim of independent scientific validity.
+
+## Reference exports and date filters
+
+Literature Explorer optionally restricts publication years at provider search and exact registry verification. Missing or out-of-range registry years are excluded and recorded. OpenAlex inverted-index abstracts, where supplied, are reconstructed locally with bounds. Retraction-like registry titles are excluded for manual review. RIS and BibTeX export verified returned DOI metadata, without guessing unavailable venues or author-name components; review author parsing and complete citation details against the publisher before submission. JSON remains the provenance-preserving export.
+
+## External-labelled pilot
+
+The Academic Pro external SciFact pilot uses the official research dataset archive with its recorded SHA-256, a pinned BGE model revision, 30 deterministically selected evidence-bearing dev claims, and the complete 5,183-abstract candidate corpus. It compares the actual lexical and hybrid rank functions at k=10 and computes evidence-sentence line coverage with the original annotations. It does not publish abstracts or claim text in the artifact. Dev labels are not used at ranking time. This is an abstract-only, closed-corpus evaluation, not live-library recall, PDF extraction accuracy, independently adjudicated summary quality, or a new release gate.
+
+## Private Hugging Face Spaces preview (not public or multi-user)
+
+The separate `Dockerfile.academic-space` and `backend.academic_space` entry point expose ONLY Academic Pro, with no workflow storage or review API. They build the local pinned public BGE model into the image, run as UID 1000, require a private password, disable access logs, and return no-store responses. This is a single-user preview, not a production multi-user service. Use only a private Space and HTTPS; do not share the password. Keep the default demo synthesis provider unless appropriate provider access and privacy review are completed.
+
+Create a **private Docker Space** in your own account. In a separate deployment checkout copy the Academic Pro branch contents, use `Dockerfile.academic-space` as `Dockerfile`, and set the Space README front matter:
+
+```yaml
+---
+title: AgentStudio Academic Pro
+sdk: docker
+app_port: 7860
+---
+```
+
+Set a random password of at least 24 characters in Space Settings → Secrets as `ACADEMIC_PREVIEW_PASSWORD` (username `researcher`). Never commit it to Git or send it in chat. Visit the HTTPS direct Space URL. The preview fails closed when no valid password is configured. Frame embedding is disabled; if the hosting proxy strips Authorization, do not bypass the check. Original repository deployment is unchanged. Use an appropriate CPU tier and verify limits, authentication, and actual model availability before sharing. Multi-user accounts, per-user quotas, isolated persistence, and independent security review are separate production requirements. No Space has been created by this branch.

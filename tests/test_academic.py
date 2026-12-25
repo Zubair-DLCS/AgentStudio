@@ -152,3 +152,42 @@ def test_ocr_is_opt_in_and_excluded_from_synthesis(monkeypatch):
     assert calls==[[1]] and doc["ocr_pages"]==1
     assert "OCR;" in doc["categories"]["Findings"][0]["locator"]
     assert select_evidence(result)==[]
+
+def test_date_filter_and_openalex_abstract(monkeypatch):
+    from backend.academic_discovery import openalex_abstract
+    assert openalex_abstract({"paper":[1],"This":[0]})=="This paper"
+    assert openalex_abstract({"paper":[1],"This":[1]})==""
+    monkeypatch.delenv("OPENALEX_API_KEY",raising=False)
+    def transport(req):
+        if req.url.host=="www.ebi.ac.uk":
+            assert "PUB_YEAR:[2020 TO 2025]" in req.url.params["query"]
+            return httpx.Response(200,json={"hitCount":0,"resultList":{"result":[]}})
+        if req.url.path=="/works":
+            assert req.url.params["filter"]=="from-pub-date:2020-01-01,until-pub-date:2025-12-31"
+            return httpx.Response(200,json={"message":{"items":[{"DOI":"10.1234/a","title":["Radio signal detection"]}]}})
+        return httpx.Response(200,json={"message":{"DOI":"10.1234/a","title":["Radio signal detection"],"published":{"date-parts":[[2019]]}}})
+    with httpx.Client(transport=httpx.MockTransport(transport)) as c:
+        result=search("radio signals",10,client=c,year_from=2020,year_to=2025)
+    assert not result["papers"] and len(result["filter_exclusions"])==1
+    assert TestClient(app).post("/api/academic/discover",json={"topic":"radio","allow_external":True,"year_from":2025,"year_to":2020}).status_code==400
+
+def test_private_preview_isolation(monkeypatch):
+    from backend.academic_space import app as preview
+    client=TestClient(preview)
+    monkeypatch.delenv("ACADEMIC_PREVIEW_PASSWORD",raising=False)
+    assert client.get("/api/health").status_code==503
+    secret="a-unique-test-preview-password"
+    monkeypatch.setenv("ACADEMIC_PREVIEW_PASSWORD",secret)
+    assert client.get("/api/health").status_code==401
+    auth=("researcher",secret)
+    r=client.get("/api/health",auth=auth)
+    assert r.status_code==200 and r.headers["cache-control"]=="no-store"
+    assert client.get("/api/workflows",auth=auth).status_code==404
+    assert client.post("/api/academic/analyze",auth=auth,json={"files":[upload("paper.txt",TEXT)]},headers={"sec-fetch-site":"cross-site"}).status_code==403
+    assert client.post("/api/academic/analyze",auth=auth,json={"files":[upload("paper.txt",TEXT)]}).status_code==200
+
+def test_scifact_external_metrics_and_rationale_coverage():
+    from benchmarks.academic_pro_scifact import metrics, extraction
+    assert metrics(["b","a"],{"a"})=={"recall_at_10":1,"precision_at_10":.1,"mrr":.5}
+    report=extraction({"abstract":["The results showed that participants had improved outcomes.","The limitation was a small sample size."]},"improved outcomes",[{"sentences":[0]}])
+    assert report["finding_rationale_recall"]==1 and report["gold_indices"]==[0]

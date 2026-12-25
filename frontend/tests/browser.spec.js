@@ -150,6 +150,12 @@ test('Academic Pro search requires consent and reports model fallback and failur
  await expect(page.getByText('Semantic model unavailable; lexical ranking used instead.')).toBeVisible();
  await expect(page.getByText('Partial execution',{exact:true})).toBeVisible();
  await expect(page.getByText('Europe PMC · failed · 0 returned · HTTP 429')).toBeVisible();
+ const risDownload=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export RIS'}).click();
+ expect((await risDownload).suggestedFilename()).toBe('AgentStudio_references.ris');
+ const bibDownload=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export BibTeX'}).click();
+ expect((await bibDownload).suggestedFilename()).toBe('AgentStudio_references.bib');
 });
 
 test('Academic Pro audited draft requires explicit consent and retains original evidence if model unavailable', async ({page}) => {

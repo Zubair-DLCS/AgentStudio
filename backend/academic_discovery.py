@@ -8,7 +8,7 @@ from html import unescape
 from urllib.parse import quote
 import httpx
 from backend.research import terms
-from backend.slr import PacedClient, doi_value, exact_metadata, sha
+from backend.slr import PacedClient, doi_value, exact_metadata, sha, RETRACTION
 
 MODEL = "BAAI/bge-small-en-v1.5"
 
@@ -25,8 +25,10 @@ def lexical(query, texts):
 @lru_cache(maxsize=1)
 def load_embedder(revision):
     from sentence_transformers import SentenceTransformer
-    return SentenceTransformer(MODEL, revision=revision, local_files_only=True,
+    model = SentenceTransformer(MODEL, revision=revision, local_files_only=True,
                                trust_remote_code=False, device="cpu", model_kwargs={"use_safetensors": True})
+    model.max_seq_length = 256
+    return model
 
 def local_embeddings(query, texts):
     revision = os.getenv("AGENTSTUDIO_HF_REVISION", "")
@@ -74,14 +76,31 @@ def lanes(query):
     keywords = list(dict.fromkeys(terms(query)))[:10]
     return list(dict.fromkeys([query.strip(), " ".join(keywords)])) if keywords else [query.strip()]
 
-def search(query, limit, semantic=False, client=None, embedder=None):
+def openalex_abstract(index):
+    """Reconstruct only bounded, well-formed inverted-index abstracts."""
+    if not isinstance(index, dict) or len(index) > 2000:
+        return ""
+    words = {}
+    for word, positions in index.items():
+        if not isinstance(word, str) or len(word)>200 or not isinstance(positions, list):
+            return ""
+        for position in positions[:2000]:
+            if type(position) is not int or not 0 <= position < 2000 or position in words:
+                return ""
+            words[position] = word
+    if not words or len(words) != max(words)+1:
+        return ""
+    return clean(" ".join(words[i] for i in range(len(words))))
+
+
+def search(query, limit, semantic=False, client=None, embedder=None, year_from=None, year_to=None):
     own = client is None
     client = client or httpx.Client(timeout=12, follow_redirects=False, headers={"User-Agent":"AgentStudioAcademic/1.0"})
     providers = ["Crossref", "Europe PMC"]
     if os.getenv("OPENALEX_API_KEY"):
         providers.append("OpenAlex")
     pacers = {p: PacedClient(client) if own else client for p in providers}
-    pool, ledger = {}, []
+    pool, ledger, excluded = {}, [], []
     try:
         for q in lanes(query):
             for provider in providers:
@@ -89,23 +108,28 @@ def search(query, limit, semantic=False, client=None, embedder=None):
                 ledger.append(log)
                 try:
                     if provider == "Crossref":
-                        r = pacers[provider].get("https://api.crossref.org/works", params={"query.bibliographic":q,"rows":25})
+                        params={"query.bibliographic":q,"rows":25}
+                        filters=[f"from-pub-date:{year_from}-01-01" if year_from else "", f"until-pub-date:{year_to}-12-31" if year_to else ""]
+                        if any(filters): params["filter"]=",".join(filter(None,filters))
+                        r = pacers[provider].get("https://api.crossref.org/works", params=params)
                         r.raise_for_status()
                         body = r.json()["message"]
                         rows = [(x.get("DOI"), (x.get("title") or [""])[0],x.get("abstract")) for x in body["items"]]
                         total = body.get("total-results")
                     elif provider == "Europe PMC":
                         r = pacers[provider].get("https://www.ebi.ac.uk/europepmc/webservices/rest/search",
-                                                params={"query":q,"pageSize":25,"format":"json","resultType":"core"})
+                                                params={"query":q if not (year_from or year_to) else f"({q}) AND PUB_YEAR:[{year_from or 1800} TO {year_to or 2100}]","pageSize":25,"format":"json","resultType":"core"})
                         r.raise_for_status()
                         body = r.json()
                         rows = [(x.get("doi"),x.get("title"),x.get("abstractText")) for x in body["resultList"]["result"]]
                         total = body.get("hitCount")
                     else:
-                        r = pacers[provider].get("https://api.openalex.org/works",params={"search":q,"per-page":25,"api_key":os.environ["OPENALEX_API_KEY"]})
+                        params={"search":q,"per-page":25,"api_key":os.environ["OPENALEX_API_KEY"]}
+                        if year_from or year_to: params["filter"]=f"publication_year:{year_from or 1800}-{year_to or 2100}"
+                        r = pacers[provider].get("https://api.openalex.org/works",params=params)
                         r.raise_for_status()
                         body = r.json()
-                        rows = [(x.get("doi"),x.get("display_name"),"") for x in body["results"]]
+                        rows = [(x.get("doi"),x.get("display_name"),openalex_abstract(x.get("abstract_inverted_index"))) for x in body["results"]]
                         total = body.get("meta",{}).get("count")
                     log.update(status="completed", returned=len(rows), reported_total=total,
                                response_sha256=sha(r.content), missing_doi=0)
@@ -128,12 +152,15 @@ def search(query, limit, semantic=False, client=None, embedder=None):
                 break
             try:
                 paper = exact_metadata(candidate["doi"],pacers["Crossref"])
-                if paper.get("registry_update"):
+                if paper.get("registry_update") or RETRACTION.search(paper["title"]):
                     failures.append({"doi":candidate["doi"],"reason":"registry_update_review_required"})
                     continue
                 # Prevent abstract/title attachment to the wrong registry identity.
                 if lexical(candidate["title"],[paper["title"]])[0] < .65:
                     failures.append({"doi":candidate["doi"],"reason":"title_identity_mismatch"})
+                    continue
+                if (year_from or year_to) and (type(paper.get("year")) is not int or not (year_from or 1800)<=paper["year"]<=(year_to or 2100)):
+                    excluded.append({"doi":candidate["doi"],"reason":"registry_year_outside_filter_or_missing"})
                     continue
                 verified.append({**candidate, **paper, "url":"https://doi.org/"+quote(candidate["doi"],safe="/"),
                                  "evidence_level":"metadata_only", "abstract_status":"provider_supplied_unverified"})
@@ -141,7 +168,7 @@ def search(query, limit, semantic=False, client=None, embedder=None):
                 failures.append({"doi":candidate["doi"],"reason":type(exc).__name__,
                                  "http_status":getattr(getattr(exc,"response",None),"status_code",None)})
         return {"papers":verified,"searches":ledger,"candidate_count":len(pool),"verification_failures":failures,
-                "ranking_mode":status,"model":MODEL if status=="hybrid" else None,
+                "filter_exclusions":excluded,"year_range":[year_from,year_to],"ranking_mode":status,"model":MODEL if status=="hybrid" else None,
                 "model_revision":os.getenv("AGENTSTUDIO_HF_REVISION") if status=="hybrid" else None,
                 "execution_complete":all(x["status"]=="completed" for x in ledger) and not failures,
                 "notice":"Bounded discovery of DOI-bearing metadata, not an exhaustive systematic search or evidence of claim support. Ranking is advisory; provider abstracts are not verified full-text findings. OpenAlex requires server configuration."}
