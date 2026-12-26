@@ -27,7 +27,7 @@ jobs:
           python -m pip install playwright
           python -m playwright install chromium
           "AGENTSTUDIO_CI_PYTHON=$((Get-Command python.exe).Source)" >> $env:GITHUB_ENV
-          "AGENTSTUDIO_CI_SCRIPT=$env:GITHUB_WORKSPACE\installers\test_windows_launcher.py" >> $env:GITHUB_ENV
+          "AGENTSTUDIO_CI_SCRIPT=$env:GITHUB_WORKSPACE\installers\windows_launcher_smoke.py" >> $env:GITHUB_ENV
           Get-FileHash -Algorithm SHA256 installers/AgentStudio_Install_and_Launch.cmd
       - name: Clean installation using the actual CMD launcher
         shell: cmd
