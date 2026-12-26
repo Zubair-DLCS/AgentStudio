@@ -1,0 +1,50 @@
+name: Academic Pro audited synthesis smoke
+on:
+  pull_request:
+    paths:
+      - 'backend/academic_analysis.py'
+      - 'backend/academic_synthesis.py'
+      - 'backend/academic_ocr.py'
+      - 'benchmarks/academic_pro_analysis.py'
+      - '.github/workflows/academic-pro-synthesis.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthesis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AGENTSTUDIO_PROVIDER: ollama
+      OLLAMA_MODEL: qwen2.5:3b
+      OLLAMA_URL: http://localhost:11434
+      AGENTSTUDIO_MODEL_TIMEOUT: '180'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Install local model runtime and record model digest
+        run: |
+          curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
+          sh /tmp/install-ollama.sh
+          if ! systemctl is-active --quiet ollama; then
+            ollama serve > /tmp/ollama.log 2>&1 &
+          fi
+          curl -fsS --retry 29 --retry-delay 2 --retry-connrefused --max-time 3 --retry-max-time 60 "$OLLAMA_URL/api/tags" > /dev/null
+          ollama pull "$OLLAMA_MODEL"
+          python - <<'PY'
+          import json, os, urllib.request
+          tags = json.load(urllib.request.urlopen(os.environ["OLLAMA_URL"]+"/api/tags"))
+          digest = next(x["digest"] for x in tags["models"] if x["name"] == os.environ["OLLAMA_MODEL"])
+          with open(os.environ["GITHUB_ENV"],"a") as f:
+              f.write("ACADEMIC_MODEL_DIGEST="+digest+"\n")
+          PY
+      - run: python -m benchmarks.academic_pro_analysis --output academic-synthesis.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: academic-pro-synthesis-smoke
+          path: academic-synthesis.json
+          if-no-files-found: warn

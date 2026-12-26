@@ -226,6 +226,9 @@ async def read_manuscript(request: Request, format: str):
 from backend.slr_workspace import router as slr_workspace_router
 app.include_router(slr_workspace_router)
 
+from backend.academic_api import router as academic_router
+app.include_router(academic_router)
+
 # Production frontend; API routes above remain available.
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles

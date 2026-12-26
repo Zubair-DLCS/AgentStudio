@@ -1,0 +1,36 @@
+name: Academic Pro private preview container
+on:
+  pull_request:
+    paths:
+      - 'backend/academic_*.py'
+      - 'frontend/src/**'
+      - 'Dockerfile.academic-space'
+      - '.github/workflows/academic-pro-space.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f Dockerfile.academic-space -t academic-preview .
+      - name: Exercise authentication and live extraction in isolated container
+        run: |
+          set -euo pipefail
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          docker run -d --name academic-preview -p 127.0.0.1:7860:7860 -e ACADEMIC_PREVIEW_PASSWORD="$password" academic-preview
+          for i in $(seq 1 30); do
+            if curl -fsS -u "researcher:$password" http://localhost:7860/api/health; then break; fi
+            sleep 2
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:7860/)" = 401
+          curl -fsS -u "researcher:$password" http://localhost:7860/ | grep AgentStudio
+          test "$(curl -s -u "researcher:$password" -o /dev/null -w '%{http_code}' http://localhost:7860/api/workflows)" = 404
+          payload="$(python -c 'import json,base64; print(json.dumps({"files":[{"name":"test.txt","content":base64.b64encode(b"Results\nThe results showed an improvement in recall under controlled conditions.").decode()}]}))')"
+          curl -fsS -u "researcher:$password" -H 'Content-Type: application/json' -d "$payload" http://localhost:7860/api/academic/analyze | grep 'candidate_excerpts'
+          docker exec academic-preview python -c 'from backend.academic_discovery import local_embeddings; assert len(local_embeddings("test query", ["test text"]))==2'
+      - if: always()
+        run: docker rm -f academic-preview || true

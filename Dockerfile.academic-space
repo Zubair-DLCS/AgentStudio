@@ -1,0 +1,21 @@
+FROM node:22-alpine AS frontend
+WORKDIR /app
+COPY frontend/package.json .
+RUN npm install
+COPY frontend/ .
+ENV VITE_ACADEMIC_ONLY=true
+RUN npm run build
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng && rm -rf /var/lib/apt/lists/*
+RUN useradd -m -u 1000 researcher
+WORKDIR /home/researcher/app
+COPY requirements.txt requirements-academic-semantic.txt ./
+RUN pip install --no-cache-dir -r requirements.txt && pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && pip install --no-cache-dir -r requirements-academic-semantic.txt
+ENV AGENTSTUDIO_HF_REVISION=5c38ec7c405ec4b44b94cc5a9bb96e735b38267a HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_XET=1 AGENTSTUDIO_PROVIDER=demo
+USER researcher
+RUN python -c "import os; from huggingface_hub import snapshot_download; snapshot_download('BAAI/bge-small-en-v1.5', revision=os.environ['AGENTSTUDIO_HF_REVISION'], allow_patterns=['*.json','*.txt','*.safetensors'])"
+ENV HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2
+COPY --chown=researcher:researcher backend/ backend/
+COPY --from=frontend --chown=researcher:researcher /app/dist ./static
+EXPOSE 7860
+CMD ["uvicorn","backend.academic_space:app","--host","0.0.0.0","--port","7860","--limit-concurrency","8","--no-access-log"]

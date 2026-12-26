@@ -1,0 +1,48 @@
+name: Academic Pro live model and discovery smoke
+on:
+  pull_request:
+    paths:
+      - 'backend/academic_*.py'
+      - 'benchmarks/academic_pro_live.py'
+      - 'requirements-academic-semantic.txt'
+      - '.github/workflows/academic-pro-live.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_XET: '1'
+      AGENTSTUDIO_PROVIDER: demo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements-academic-semantic.txt
+      - name: Resolve and cache public model at immutable revision
+        run: |
+          python - <<'PY'
+          import os
+          from huggingface_hub import model_info, snapshot_download
+          model = "BAAI/bge-small-en-v1.5"
+          revision = model_info(model).sha
+          snapshot_download(model, revision=revision, allow_patterns=["*.json","*.txt","*.safetensors"])
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write("AGENTSTUDIO_HF_REVISION="+revision+"\n")
+          PY
+      - name: Run real CPU embeddings and bounded scholarly search
+        env:
+          HF_HUB_OFFLINE: '1'
+        run: python -m benchmarks.academic_pro_live --output academic-live.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: academic-pro-live-smoke
+          path: academic-live.json
+          if-no-files-found: warn
