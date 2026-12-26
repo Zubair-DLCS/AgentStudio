@@ -30,9 +30,16 @@ def metrics(order, gold, k=10):
     return {"recall_at_10": hits/len(gold), "precision_at_10": hits/k, "mrr": reciprocal}
 
 
+def abstract_lines(doc):
+    # Some annotated sentences contain embedded line breaks. Normalize them
+    # within each sentence before joining so TXT line i is gold sentence i.
+    # This is a deterministic input transformation, not a gold-based choice.
+    return [" ".join(s.splitlines()) for s in doc["abstract"]]
+
+
 def extraction(doc, claim, rationales):
     # Use original sentence boundaries as TXT lines, no gold sentences selected in input.
-    data = "\n".join(doc["abstract"]).encode()
+    data = "\n".join(abstract_lines(doc)).encode()
     report = analyze_document("abstract.txt", data, claim)
     selected = {int(e["locator"].split()[-1])-1 for e in report["categories"]["Findings"]}
     all_selected = {int(e["locator"].split()[-1])-1 for items in report["categories"].values() for e in items}
@@ -94,3 +101,4 @@ def main():
 
 if __name__=="__main__":
     main()
+

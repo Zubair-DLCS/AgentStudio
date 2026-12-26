@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import mean
 
 from backend.academic_analysis import analyze_document, digest
-from benchmarks.academic_pro_scifact import ARCHIVE_SHA, choose
+from benchmarks.academic_pro_scifact import ARCHIVE_SHA, abstract_lines, choose
 from benchmarks.phase4_scifact import read_dataset
 
 BASELINE_BLOB = "3f16edb43e3138ba793d863bb9a8742ce3886eae"
@@ -41,12 +41,12 @@ def cohorts(claims):
 
 
 def score(analyze, doc, claim, gold):
-    data = "\n".join(doc["abstract"]).encode()
+    lines = abstract_lines(doc)
+    data = "\n".join(lines).encode()
     result = analyze("abstract.txt", data, claim)
     findings = result["categories"]["Findings"]
     if len(findings) > BUDGET:
         raise ValueError("Candidate budget changed")
-    lines = doc["abstract"]
     selected = set()
     for item in findings:
         idx = int(item["locator"].split()[-1]) - 1

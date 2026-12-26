@@ -223,3 +223,13 @@ def test_findings_budget_remains_five():
     data = ("Results\n" + "\n".join(f"The model achieved an accuracy of {i} percent in the benchmark." for i in range(10))).encode()
     d = analyze_document("report.txt",data,"model accuracy")
     assert len(d["categories"]["Findings"]) == 5
+
+def test_scifact_internal_line_breaks_do_not_shift_gold_indices():
+    from benchmarks.academic_pro_scifact import extraction
+    from benchmarks.academic_pro_extraction import score
+    doc={"abstract":["The first sentence contains a line\nbreak within the annotated sentence.",
+                     "Results showed a substantial reduction in tumor growth."]}
+    gold=[{"sentences":[1]}]
+    report=extraction(doc,"tumor growth",gold)
+    assert 1 in report["finding_indices"]
+    assert score(analyze_document,doc,"tumor growth",{1})["recall"]==1

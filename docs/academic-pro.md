@@ -78,3 +78,8 @@ evidence document IDs. The selection and ranking do not use gold rationales;
 gold indices are used only when calculating metrics. Recall, fixed-budget
 precision@5, precision among selected lines, and actual candidate counts are
 reported; the comparison is not evidence of PDF-level or clinical validity.
+
+The paired audit normalizes embedded line breaks within each annotated
+sentence before creating TXT inputs; the earlier pilot assumed each annotated
+sentence occupied exactly one line. This corrects a label-to-line mapping
+defect for both baseline and candidate. The corpus and selection remain fixed.
