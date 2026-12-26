@@ -1,0 +1,60 @@
+name: Academic Pro Render free-tier preview
+on:
+  push:
+    branches: ['deploy/academic-pro-render-free']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  constrained-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f Dockerfile.academic-render -t academic-render .
+      - name: Exercise authenticated preview at free-tier resource limits
+        run: |
+          set -euo pipefail
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          docker run -d --name academic-render --memory=512m --memory-swap=512m --cpus=.1 -p 127.0.0.1:10000:10000 -e ACADEMIC_PREVIEW_PASSWORD="$password" academic-render
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 5 -u "researcher:$password" http://localhost:10000/api/health; then break; fi
+            sleep 2
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:10000/)" = 401
+          curl -fsS -u "researcher:$password" http://localhost:10000/ | grep AgentStudio
+          test "$(curl -s -u "researcher:$password" -o /dev/null -w '%{http_code}' http://localhost:10000/api/workflows)" = 404
+          export TEST_PASSWORD="$password"
+          python - <<'PY'
+          import base64, hashlib, json, os, urllib.request
+          # Generate a genuine one-page PDF with a single text line and valid xref.
+          sentence = "The experiment found recall improved from 70 to 90 percent."
+          stream = f"BT /F1 12 Tf 72 720 Td ({sentence}) Tj ET".encode()
+          objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>", b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", b"<< /Length "+str(len(stream)).encode()+b" >>\nstream\n"+stream+b"\nendstream"]
+          pdf = b"%PDF-1.4\n"; offsets = [0]
+          for i, obj in enumerate(objs, 1):
+              offsets.append(len(pdf)); pdf += f"{i} 0 obj\n".encode()+obj+b"\nendobj\n"
+          pos=len(pdf); pdf+=f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode()
+          for offset in offsets[1:]: pdf+=f"{offset:010d} 00000 n \n".encode()
+          pdf+=f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{pos}\n%%EOF\n".encode()
+          txt=b"Results\nThe findings showed improved recall from 70 to 90 percent."
+          def upload(name, data): return {"name":name,"content":base64.b64encode(data).decode()}
+          auth=base64.b64encode(("researcher:"+os.environ["TEST_PASSWORD"]).encode()).decode()
+          body=json.dumps({"files":[upload("paper.pdf",pdf),upload("paper.txt",txt)],"objective":"recall improvement"}).encode()
+          req=urllib.request.Request("http://localhost:10000/api/academic/analyze",body,{"Content-Type":"application/json","Authorization":"Basic "+auth})
+          with urllib.request.urlopen(req,timeout=120) as resp: report=json.load(resp)
+          assert report["unique_documents"]==2, report
+          for doc,raw in zip(report["documents"],[pdf,txt]):
+              assert doc["sha256"]==hashlib.sha256(raw).hexdigest()
+              assert "candidate_excerpts"==doc["status"],doc
+              assert any("recall" in e["excerpt"] for e in doc["categories"]["Findings"]),doc
+          print("Authenticated PDF and TXT multi-document extraction; exact document provenance verified.")
+          PY
+          docker stats --no-stream academic-render
+          test "$(docker inspect --format '{{.State.OOMKilled}}' academic-render)" = false
+      - name: Collect container logs
+        if: always()
+        run: docker logs academic-render || true
+      - if: always()
+        run: docker rm -f academic-render || true
