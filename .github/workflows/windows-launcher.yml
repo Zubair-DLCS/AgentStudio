@@ -1,0 +1,37 @@
+name: Windows Academic Pro installer validation
+on:
+  push:
+    branches: ['test/academic-pro-windows-installer']
+    paths:
+      - 'installers/**'
+      - '.github/workflows/windows-launcher.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-launcher:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      AGENTSTUDIO_CI_TEST: '1'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare independent browser test
+        shell: pwsh
+        run: |
+          python -m pip install playwright
+          python -m playwright install chromium
+          "AGENTSTUDIO_CI_PYTHON=$((Get-Command python.exe).Source)" >> $env:GITHUB_ENV
+          "AGENTSTUDIO_CI_SCRIPT=$env:GITHUB_WORKSPACE\installers\test_windows_launcher.py" >> $env:GITHUB_ENV
+          Get-FileHash -Algorithm SHA256 installers/AgentStudio_Install_and_Launch.cmd
+      - name: Clean installation using the actual CMD launcher
+        shell: cmd
+        run: installers\AgentStudio_Install_and_Launch.cmd
+      - name: Re-launch using installed components
+        shell: cmd
+        run: installers\AgentStudio_Install_and_Launch.cmd
