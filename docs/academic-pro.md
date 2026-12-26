@@ -62,3 +62,19 @@ app_port: 7860
 ```
 
 Set a random password of at least 24 characters in Space Settings → Secrets as `ACADEMIC_PREVIEW_PASSWORD` (username `researcher`). Never commit it to Git or send it in chat. Visit the HTTPS direct Space URL. The preview fails closed when no valid password is configured. Frame embedding is disabled; if the hosting proxy strips Authorization, do not bypass the check. Original repository deployment is unchanged. Use an appropriate CPU tier and verify limits, authentication, and actual model availability before sharing. Multi-user accounts, per-user quotas, isolated persistence, and independent security review are separate production requirements. No Space has been created by this branch.
+
+
+### Evidence extraction recall improvement
+
+The findings selector now uses directional/null-result language and focused
+term coverage, including candidates without explicit "results" keywords. It
+still returns at most five exact excerpts per category. Objective relevance is
+not entailment; the same byte-derived provenance, offsets, quarantine, OCR
+exclusion and synthesis audit remain mandatory. English heuristic ranking may
+select background claims mistaken for findings; independently inspect excerpts.
+The paired SciFact extraction audit compares the frozen pre-change implementation
+on the original 30-claim pilot and a fixed 40-claim subset disjoint in claim and
+evidence document IDs. The selection and ranking do not use gold rationales;
+gold indices are used only when calculating metrics. Recall, fixed-budget
+precision@5, precision among selected lines, and actual candidate counts are
+reported; the comparison is not evidence of PDF-level or clinical validity.

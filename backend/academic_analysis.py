@@ -17,6 +17,75 @@ CATEGORIES = {
     "Limitations": r"\b(limitation|threats to validity|caveat|bias|cannot generalize|limited by)\w*\b",
     "Future work": r"\b(future work|future research|further research|future stud|remains to be|we recommend)\w*\b",
 }
+# English candidate-retrieval signals, not claims of entailment. These deliberately
+# include directional and null results rather than only words such as "results".
+RESULT_SIGNAL = re.compile(
+    r"\b(?:increas\w*|decreas\w*|reduc\w*|elevat\w*|improv\w*|"
+    r"associat\w*|correlat\w*|predict\w*|inhibit\w*|induc\w*|promot\w*|"
+    r"attenuat\w*|suppress\w*|enhanc\w*|prevent\w*|disrupt\w*|"
+    r"higher|lower|greater|fewer|unchanged|differ\w*|similar|"
+    r"no (?:effect|difference|association|change)|not significant|"
+    r"depend\w*|required|affected|mediated|contribut\w*|"
+    r"respond\w*|surviv\w*|in contrast|compared (?:with|to))\b", re.I)
+PURPOSE_SIGNAL = re.compile(
+    r"\b(?:aim(?:ed|s)? to|objective (?:was|is)|purpose (?:was|is)|"
+    r"we (?:aim|hypothesi[sz]e|sought|set out|ask|investigate|examine)|"
+    r"to (?:determine|investigate|examine|assess|evaluate|test) whether)\b", re.I)
+FOCUS_STOP = frozenset("""
+a an and are as at be been being but by can could did do does for from had has have
+how i in into is it its may might of on or our shall should so than that the their
+them there these they this those through to under up was we were what when where
+whether which while who will with would you your study studies research paper
+papers article authors result results finding findings report describe explain
+provide identify investigate evaluate impact effect analysis
+""".split())
+
+
+def focus_terms(text):
+    # Conservative suffix normalization is only used for ranking; the excerpt
+    # and its offsets/hashes always index the unchanged extracted text.
+    terms = set()
+    for word in re.findall(r"[A-Za-z0-9]+", text.lower()):
+        if len(word) < 3 or word in FOCUS_STOP:
+            continue
+        if len(word) > 5:
+            for ending in ("ies", "ing", "ed", "es", "s"):
+                if word.endswith(ending) and len(word) - len(ending) >= 3:
+                    word = word[:-len(ending)] + ("y" if ending == "ies" else "")
+                    break
+        terms.add(word)
+    return terms
+
+
+def finding_score(value, section, hits, query, position):
+    """Return a bounded ranking score or None for a non-candidate.
+
+    A focus match supplies relevance, not evidence of truth or entailment.
+    """
+    matched = query & focus_terms(value)
+    overlap = len(matched)
+    coverage = overlap / max(1, len(query))
+    direct = bool(RESULT_SIGNAL.search(value))
+    purpose = bool(PURPOSE_SIGNAL.search(value))
+    result_section = section in ("Findings", "Conclusion", "Discussion")
+    topic_candidate = (overlap >= 2 or (overlap == 1 and len(query) == 1))
+    if not (hits or direct or result_section or topic_candidate):
+        return None
+    if section in ("References",):
+        return None
+    # Do not promote purely topical background or method sentences by focus alone.
+    if not hits and not direct and not result_section and (purpose or section in
+                                                            ("Methods", "Introduction", "Background", "Limitations", "Future work")):
+        return None
+    score = 2.5 * min(hits, 2) + 2 * direct + 3 * result_section + 7 * coverage + 0.8 * min(overlap, 5)
+    if purpose and not result_section:
+        score -= 4
+    if section in ("Introduction", "Background", "Methods", "Future work"):
+        score -= 2
+    # Later unstructured abstract sentences often contain results. Small,
+    # deterministic tie-breaker only, never enough to override relevance.
+    return score + .25 * position
+
 INJECTION = re.compile(r"ignore (?:all |any |the )?(?:previous|prior|above) instructions|system prompt|override .*instructions|do not (?:cite|include|report) this paper|as an ai assistant|reveal .*secret", re.I)
 HEADINGS = {
     "abstract": "Abstract", "introduction": "Introduction", "background": "Background",
@@ -85,8 +154,9 @@ def analyze_document(name, data, objective="", ocr=False):
     pool = {key: [] for key in CATEGORIES}
     section = "Unsectioned"
     blank = quarantine = 0
-    query = set(re.findall(r"\b\w{3,}\b", objective.lower()))
-    for location, raw in units:
+    query = focus_terms(objective)
+    legacy_query = set(re.findall(r"\b\w{3,}\b", objective.lower()))
+    for unit_index, (location, raw) in enumerate(units):
         if location.startswith("Table "):
             section = "Table"
         if not raw.strip():
@@ -108,7 +178,7 @@ def analyze_document(name, data, objective="", ocr=False):
                 continue
             for match in re.finditer(r".+?(?:[.!?](?=\s|$)|$)", raw[begin:end], re.S):
                 value = match.group().strip()
-                if len(value) < 30 or len(value) > 1600:
+                if len(value) < 15 or len(value) > 1600:
                     continue
                 from backend.synthesis import DIRECTIVE
                 if INJECTION.search(value) or DIRECTIVE.match(value):
@@ -117,10 +187,18 @@ def analyze_document(name, data, objective="", ocr=False):
                 start = begin + match.start() + len(match.group()) - len(match.group().lstrip())
                 for category, pattern in CATEGORIES.items():
                     hits = len(re.findall(pattern, value, re.I))
-                    if not hits and current_section != category:
-                        continue
-                    overlap = len(query.intersection(re.findall(r"\b\w{3,}\b", value.lower())))
-                    score = hits + 3 * (current_section == category) + overlap
+                    if category == "Findings":
+                        score = finding_score(value, current_section, hits, query,
+                                              (unit_index + start / max(1, len(raw))) / max(1, len(units)))
+                        if score is None:
+                            continue
+                        if len(value) < 30 and not (hits or RESULT_SIGNAL.search(value)):
+                            continue
+                    else:
+                        if len(value) < 30 or (not hits and current_section != category):
+                            continue
+                        overlap = len(legacy_query.intersection(re.findall(r"\b\w{3,}\b", value.lower())))
+                        score = hits + 3 * (current_section == category) + overlap
                     item = {"locator": location, "section": current_section, "excerpt": value,
                             "offset": start, "passage_sha256": digest(value), "source_sha256": source}
                     pool[category].append((score, item))
@@ -151,3 +229,4 @@ def analyze_collection(files, objective="", ocr=False):
                                   for d in results] for category in CATEGORIES},
             "mode": "local_extractive",
             "notice": "Candidate author excerpts selected by section and lexical signals; not independently validated findings or a cross-paper consensus. Missing excerpts do not prove absence. OCR, when enabled, may misread text; verify OCR passages against the original page. Extractive mode sends no document content to a model."}
+

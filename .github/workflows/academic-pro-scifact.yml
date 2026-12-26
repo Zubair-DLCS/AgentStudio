@@ -4,6 +4,7 @@ on:
     paths:
       - 'backend/academic_*.py'
       - 'benchmarks/academic_pro_scifact.py'
+      - 'benchmarks/academic_pro_extraction.py'
       - '.github/workflows/academic-pro-scifact.yml'
   workflow_dispatch:
 permissions:
@@ -20,6 +21,8 @@ jobs:
       OMP_NUM_THREADS: '4'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -30,6 +33,10 @@ jobs:
         run: |
           curl --fail --location --retry 2 --max-time 120 --max-filesize 67108864 -o scifact.tar.gz https://scifact.s3-us-west-2.amazonaws.com/release/latest/data.tar.gz
           echo '11c621288d41ac144d29b13b0f8503b3820b7d6e8b1f6ff24dff335c196d76be  scifact.tar.gz' | sha256sum --check
+      - name: Compare candidate evidence extraction against frozen baseline
+        run: |
+          git show f2fd8b76f0cb43431159fae54e29c2c11d2e0f49:backend/academic_analysis.py > frozen-analysis.py
+          python -m benchmarks.academic_pro_extraction --archive scifact.tar.gz --baseline frozen-analysis.py --output extraction-paired.json
       - run: |
           python - <<'PY'
           import os
@@ -44,5 +51,8 @@ jobs:
         if: always()
         with:
           name: academic-pro-scifact-pilot
-          path: scifact-pilot.json
+          path: |
+            scifact-pilot.json
+            extraction-paired.json
           if-no-files-found: warn
+
